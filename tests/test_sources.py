@@ -1,0 +1,86 @@
+import json
+import unittest
+from datetime import date
+from unittest.mock import Mock, patch
+
+from email_to_wechat.sources import ArxivSource, GitHubSearchSource, HackerNewsSource, MultiSourceFetcher, SourceFetchError
+
+
+def response_with(body):
+    response = Mock()
+    response.read.return_value = body.encode("utf-8")
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=None)
+    return response
+
+
+class SourceTests(unittest.TestCase):
+    def test_hacker_news_source_fetches_story_candidates(self):
+        responses = [
+            response_with(json.dumps([1, 2])),
+            response_with(json.dumps({"id": 1, "type": "story", "title": "OpenAI model news", "url": "https://example.com/ai", "time": 1778544000, "score": 120, "descendants": 30})),
+            response_with(json.dumps({"id": 2, "type": "job", "title": "Hiring", "time": 1778544000})),
+        ]
+
+        with patch("urllib.request.urlopen", side_effect=responses):
+            candidates = HackerNewsSource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=2)
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].source, "hackernews")
+        self.assertEqual(candidates[0].score, 120)
+
+    def test_arxiv_source_parses_atom_entries(self):
+        xml = """<?xml version="1.0"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>https://arxiv.org/abs/2605.00001</id>
+            <title>Agentic AI Systems</title>
+            <summary> New benchmark for agents. </summary>
+            <published>2026-05-12T08:00:00Z</published>
+          </entry>
+        </feed>"""
+
+        with patch("urllib.request.urlopen", return_value=response_with(xml)):
+            candidates = ArxivSource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=5)
+
+        self.assertEqual(candidates[0].category_hint, "ai")
+        self.assertEqual(candidates[0].url, "https://arxiv.org/abs/2605.00001")
+
+    def test_github_source_parses_search_results(self):
+        body = json.dumps(
+            {
+                "items": [
+                    {
+                        "full_name": "owner/ai-tool",
+                        "description": "AI coding tool",
+                        "html_url": "https://github.com/owner/ai-tool",
+                        "created_at": "2026-05-12T02:00:00Z",
+                        "stargazers_count": 99,
+                        "language": "Python",
+                    }
+                ]
+            }
+        )
+
+        with patch("urllib.request.urlopen", return_value=response_with(body)):
+            candidates = GitHubSearchSource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=5)
+
+        self.assertEqual(candidates[0].source, "github")
+        self.assertEqual(candidates[0].metadata["language"], "Python")
+
+    def test_multi_source_continues_after_source_failure(self):
+        good = Mock()
+        good.name = "good"
+        good.fetch.return_value = []
+        bad = Mock()
+        bad.name = "bad"
+        bad.fetch.side_effect = SourceFetchError("boom")
+
+        candidates = MultiSourceFetcher([bad, good]).fetch(date(2026, 5, 12), date(2026, 5, 13))
+
+        self.assertEqual(candidates, [])
+        good.fetch.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

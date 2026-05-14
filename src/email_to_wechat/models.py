@@ -115,6 +115,21 @@ class ColumnDigest:
 
 
 @dataclass(frozen=True)
+class SourceCandidate:
+    source: str
+    title: str
+    summary: str = ""
+    url: str = ""
+    published_at: Optional[datetime] = None
+    score: float = 0.0
+    category_hint: str = ""
+    metadata: Dict[str, str] = field(default_factory=dict)
+
+    def stable_key(self) -> str:
+        return self.url or "%s:%s" % (self.source, self.title)
+
+
+@dataclass(frozen=True)
 class ProcessResult:
     message_id: str
     subject: str
