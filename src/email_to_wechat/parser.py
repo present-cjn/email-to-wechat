@@ -1,10 +1,10 @@
 import re
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Tuple
 
 from .cleaner import clean_text
 from .html_utils import html_to_text
-from .models import Article, ArticleSection, MailMessage
+from .models import Article, ArticleItem, ArticleSection, MailMessage
 
 
 class NewsletterParser(ABC):
@@ -25,9 +25,21 @@ KNOWN_TLDR_HEADINGS = {
     "programming, design & data science",
     "miscellaneous",
     "quick links",
+    "ai",
+    "data",
+    "devops",
+    "design",
+    "fintech",
+    "founders",
+    "infosec",
+    "it",
+    "marketing",
+    "product",
     "sponsor",
     "sponsors",
 }
+
+URL_PATTERN = re.compile(r"https?://[^\s)>\]]+")
 
 
 class TldrParser(NewsletterParser):
@@ -85,8 +97,101 @@ class TldrParser(NewsletterParser):
     def _append_section(sections: List[ArticleSection], title: str, lines: List[str]) -> None:
         body = "\n".join(lines).strip()
         if body:
-            links = re.findall(r"https?://\S+", body)
-            sections.append(ArticleSection(title=title, body=body, links=links))
+            items = TldrParser._items_from_body(body)
+            links = []
+            for item in items:
+                links.extend(item.links)
+            sections.append(ArticleSection(title=title, body=body, links=links, items=items))
+
+    @staticmethod
+    def _items_from_body(body: str) -> List[ArticleItem]:
+        raw_blocks = [block.strip() for block in re.split(r"\n\s*\n", body) if block.strip()]
+        blocks: List[str] = []
+        for block in raw_blocks:
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            if len(lines) > 1 and all(line.startswith(("- ", "* ")) for line in lines):
+                blocks.extend(lines)
+            else:
+                blocks.append(block)
+        items: List[ArticleItem] = []
+        pending_title = ""
+
+        for block in blocks:
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            if not lines:
+                continue
+            normalized = "\n".join(lines)
+            if TldrParser._looks_like_item_title(normalized) and not URL_PATTERN.search(normalized):
+                if pending_title:
+                    items.append(ArticleItem(title=pending_title, summary="", links=[]))
+                pending_title = normalized.lstrip("- ").strip()
+                continue
+
+            links = TldrParser._extract_links(normalized)
+            summary = TldrParser._strip_links(normalized)
+            summary = re.sub(r"^\s*[-*]\s*", "", summary).strip()
+            if pending_title:
+                title = pending_title
+                pending_title = ""
+            else:
+                title, summary = TldrParser._split_title_summary(summary)
+            if title or summary or links:
+                items.append(ArticleItem(title=title or "资讯", summary=summary, links=links))
+
+        if pending_title:
+            items.append(ArticleItem(title=pending_title, summary="", links=[]))
+        if not items and body.strip():
+            links = TldrParser._extract_links(body)
+            items.append(ArticleItem(title="资讯", summary=TldrParser._strip_links(body), links=links))
+        return items
+
+    @staticmethod
+    def _extract_links(text: str) -> List[str]:
+        links = []
+        seen = set()
+        for raw_link in URL_PATTERN.findall(text):
+            link = raw_link.rstrip(".,;:")
+            if link not in seen:
+                links.append(link)
+                seen.add(link)
+        return links
+
+    @staticmethod
+    def _strip_links(text: str) -> str:
+        text = URL_PATTERN.sub("", text)
+        text = re.sub(r"\(\s*\)", "", text)
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()
+
+    @staticmethod
+    def _split_title_summary(text: str) -> Tuple[str, str]:
+        text = text.strip()
+        if not text:
+            return "资讯", ""
+        if " - " in text:
+            title, summary = text.split(" - ", 1)
+            return title.strip(), summary.strip()
+        if ": " in text and len(text.split(": ", 1)[0]) <= 80:
+            title, summary = text.split(": ", 1)
+            return title.strip(), summary.strip()
+        sentences = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)
+        if len(sentences) == 2 and len(sentences[0]) <= 100:
+            return sentences[0].strip(), sentences[1].strip()
+        if len(text) <= 120:
+            return text, ""
+        return "资讯", text
+
+    @staticmethod
+    def _looks_like_item_title(text: str) -> bool:
+        if "\n" in text:
+            return False
+        text = text.strip().lstrip("- ").strip()
+        if not text or len(text) > 120:
+            return False
+        if text.endswith((".", "。", "!", "！", "?", "？")):
+            return False
+        return True
 
     @staticmethod
     def _is_heading(line: str) -> bool:

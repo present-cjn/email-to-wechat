@@ -18,10 +18,18 @@ class MailMessage:
 
 
 @dataclass
+class ArticleItem:
+    title: str
+    summary: str
+    links: List[str] = field(default_factory=list)
+
+
+@dataclass
 class ArticleSection:
     title: str
     body: str
     links: List[str] = field(default_factory=list)
+    items: List[ArticleItem] = field(default_factory=list)
 
 
 @dataclass

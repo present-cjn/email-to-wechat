@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from email_to_wechat.config import OpenAIConfig
 from email_to_wechat.html_utils import html_to_text
-from email_to_wechat.models import Article, ArticleSection, MailMessage
+from email_to_wechat.models import Article, ArticleItem, ArticleSection, MailMessage
 from email_to_wechat.parser import TldrParser
 from email_to_wechat.renderer import WeChatHTMLRenderer
 from email_to_wechat.translator import OpenAICompatibleTranslator
@@ -38,6 +38,8 @@ class ContentPipelineTests(unittest.TestCase):
         self.assertEqual(article.title, "Web Dev")
         self.assertEqual(len(article.sections), 2)
         self.assertNotIn("unsubscribe", article.sections[0].body.lower())
+        self.assertEqual(article.sections[0].items[0].links, ["https://example.com"])
+        self.assertNotIn("https://example.com", article.sections[0].items[0].summary)
 
     def test_renderer_outputs_wechat_html(self):
         article = Article(
@@ -45,14 +47,21 @@ class ContentPipelineTests(unittest.TestCase):
             source="tldr",
             date=None,
             digest="Digest",
-            sections=[ArticleSection("Section", "Body https://example.com")],
+            sections=[
+                ArticleSection(
+                    "Section",
+                    "Body https://example.com",
+                    items=[ArticleItem("Item", "Body https://example.com", ["https://example.com"])],
+                )
+            ],
             original_message_id="m1",
         )
 
         html = WeChatHTMLRenderer().render(article)
 
-        self.assertIn("<h1", html)
-        self.assertIn("https://example.com", html)
+        self.assertIn("来源1", html)
+        self.assertIn('href="https://example.com"', html)
+        self.assertNotIn(">https://example.com<", html)
 
     def test_translator_accepts_openai_compatible_response(self):
         config = OpenAIConfig(
@@ -62,7 +71,11 @@ class ContentPipelineTests(unittest.TestCase):
             translation_enabled=True,
             target_language="zh-CN",
         )
-        translated = {"title": "标题", "digest": "摘要", "sections": [{"title": "段落", "body": "正文"}]}
+        translated = {
+            "title": "标题",
+            "digest": "摘要",
+            "sections": [{"title": "段落", "body": "正文", "items": [{"title": "条目", "summary": "内容"}]}],
+        }
         response = Mock()
         response.read.return_value = json.dumps(
             {"choices": [{"message": {"content": json.dumps(translated, ensure_ascii=False)}}]}
@@ -71,11 +84,20 @@ class ContentPipelineTests(unittest.TestCase):
         response.__exit__ = Mock(return_value=None)
 
         with patch("urllib.request.urlopen", return_value=response):
-            article = Article("Title", "tldr", None, "Digest", [ArticleSection("S", "Body")], "m1")
+            article = Article(
+                "Title",
+                "tldr",
+                None,
+                "Digest",
+                [ArticleSection("S", "Body", items=[ArticleItem("Item", "Body", ["https://example.com"])])],
+                "m1",
+            )
             result = OpenAICompatibleTranslator(config).translate(article)
 
         self.assertEqual(result.title, "标题")
         self.assertEqual(result.sections[0].body, "正文")
+        self.assertEqual(result.sections[0].items[0].title, "条目")
+        self.assertEqual(result.sections[0].items[0].links, ["https://example.com"])
 
 
 if __name__ == "__main__":

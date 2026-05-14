@@ -58,6 +58,18 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
 - `TRANSLATION_*` 和 `OPENAI_*`：OpenAI 兼容翻译接口。
 - `WECHAT_*`：微信公众号 AppID、Secret、封面素材等。
 
+翻译默认是关闭的。需要中文草稿时确认：
+
+```bash
+TRANSLATION_ENABLED=true
+TRANSLATION_TARGET_LANGUAGE=zh-CN
+OPENAI_BASE_URL=https://你的-openai-兼容服务/v1
+OPENAI_API_KEY=你的key
+OPENAI_MODEL=你的模型
+```
+
+正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。处理顺序是：先把邮件清洗成结构化栏目和条目，再翻译文字字段，最后渲染为公众号草稿 HTML。
+
 ## 扩展
 
 新增其他订阅源时，优先新增一个 parser，并在 parser registry 中注册；筛选规则和发布器不需要改动。
