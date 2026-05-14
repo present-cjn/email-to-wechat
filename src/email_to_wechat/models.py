@@ -74,6 +74,46 @@ class Briefing:
         )
 
 
+@dataclass
+class ColumnItem:
+    title: str
+    summary: str
+    significance: str
+    source_links: List[str] = field(default_factory=list)
+
+
+@dataclass
+class ColumnSection:
+    key: str
+    title: str
+    subtitle: str
+    items: List[ColumnItem] = field(default_factory=list)
+    commentary: str = ""
+
+
+@dataclass
+class ColumnDigest:
+    title: str
+    issue: str
+    date: Optional[datetime]
+    intro: str
+    sections: List[ColumnSection]
+    source: str
+    original_message_id: str
+    metadata: Dict[str, str] = field(default_factory=dict)
+
+    def to_article(self) -> Article:
+        return Article(
+            title=self.title,
+            source=self.source,
+            date=self.date,
+            digest=self.intro,
+            sections=[],
+            original_message_id=self.original_message_id,
+            metadata=dict(self.metadata, column_digest="true"),
+        )
+
+
 @dataclass(frozen=True)
 class ProcessResult:
     message_id: str

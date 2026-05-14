@@ -1,0 +1,177 @@
+import json
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from email_to_wechat.column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
+from email_to_wechat.config import OpenAIConfig
+from email_to_wechat.models import Article, ArticleItem, ArticleSection, ColumnDigest, ColumnItem, ColumnSection, MailMessage
+from email_to_wechat.pipeline import Pipeline
+from email_to_wechat.state import StateStore
+from tests.test_wechat_pipeline import FakeMailbox, FakePublisher, test_config
+
+
+def sample_article():
+    return Article(
+        title="TLDR Sample",
+        source="tldr",
+        date=None,
+        digest="Digest",
+        sections=[
+            ArticleSection(
+                "AI",
+                "",
+                items=[
+                    ArticleItem("OpenAI agent update", "New AI agents improve coding work.", ["https://example.com/ai"]),
+                    ArticleItem("Sponsored webinar", "Register for a sponsored webinar.", ["https://example.com/ad"]),
+                ],
+            ),
+            ArticleSection(
+                "Crypto",
+                "",
+                items=[
+                    ArticleItem("Ethereum market signal", "ETH liquidity changes after an upgrade.", ["https://example.com/eth"])
+                ],
+            ),
+        ],
+        original_message_id="m1",
+    )
+
+
+class ColumnDigestTests(unittest.TestCase):
+    def test_candidate_classification_filters_noise(self):
+        config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
+        candidates = ColumnDigestGenerator(config)._candidate_items(sample_article())
+
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(candidates[0]["bucket"], "ai")
+        self.assertEqual(candidates[1]["bucket"], "money")
+
+    def test_model_response_creates_three_sections_and_keeps_links(self):
+        config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
+        generated = {
+            "title": "AI、金钱与碳基生物｜测试期",
+            "issue": "测试期",
+            "intro": "今天 AI 和钱继续互相奔赴。",
+            "sections": [
+                {
+                    "key": "ai",
+                    "items": [
+                        {
+                            "title": "AI Agent 更新",
+                            "summary": "新的 Agent 能改善编码工作流。",
+                            "significance": "开发者工具会继续被 AI 重塑。",
+                            "source_indexes": [0],
+                        }
+                    ],
+                },
+                {
+                    "key": "money",
+                    "items": [
+                        {
+                            "title": "ETH 流动性变化",
+                            "summary": "升级后市场流动性出现变化。",
+                            "significance": "Web3 叙事仍和市场资金强相关。",
+                            "source_indexes": [1],
+                        }
+                    ],
+                },
+                {"key": "carbon", "commentary": "AI 在写代码，钱在找故事，人类在刷新余额。"},
+            ],
+        }
+        response = Mock()
+        response.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": json.dumps(generated, ensure_ascii=False)}}]}
+        ).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with patch("urllib.request.urlopen", return_value=response):
+            digest = ColumnDigestGenerator(config).generate(sample_article())
+
+        self.assertEqual(len(digest.sections), 3)
+        self.assertEqual(digest.sections[0].items[0].source_links, ["https://example.com/ai"])
+        self.assertEqual(digest.sections[2].commentary, "AI 在写代码，钱在找故事，人类在刷新余额。")
+
+    def test_model_response_ignores_non_dict_sections(self):
+        config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
+        generated = {
+            "title": "AI、金钱与碳基生物｜测试期",
+            "issue": "测试期",
+            "intro": "今天继续观察。",
+            "sections": [
+                "bad section",
+                {
+                    "key": "ai",
+                    "items": [
+                        {
+                            "title": "AI Agent 更新",
+                            "summary": "新的 Agent 能改善编码工作流。",
+                            "significance": "开发者工具会继续变化。",
+                            "source_indexes": [0],
+                        }
+                    ],
+                },
+                {"key": "carbon", "commentary": "评论"},
+            ],
+        }
+        response = Mock()
+        response.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": json.dumps(generated, ensure_ascii=False)}}]}
+        ).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with patch("urllib.request.urlopen", return_value=response):
+            digest = ColumnDigestGenerator(config).generate(sample_article())
+
+        self.assertEqual(digest.sections[0].items[0].title, "AI Agent 更新")
+
+    def test_renderer_contains_brand_sections(self):
+        digest = ColumnDigest(
+            title="AI、金钱与碳基生物｜测试期",
+            issue="测试期",
+            date=None,
+            intro="今天继续观察。",
+            sections=[
+                ColumnSection("ai", "🤖 一、AI", "硅基的狂欢", [ColumnItem("标题", "摘要", "意义", [])]),
+                ColumnSection("money", "💰 二、金钱", "印钞机与游乐场", []),
+                ColumnSection("carbon", "🧬 三、碳基生物观察", "我的碎碎念", [], "评论"),
+            ],
+            source="tldr",
+            original_message_id="m1",
+        )
+
+        html = ColumnDigestHTMLRenderer().render(digest)
+
+        self.assertIn("🤖 一、AI", html)
+        self.assertIn("💰 二、金钱", html)
+        self.assertIn("🧬 三、碳基生物观察", html)
+
+    def test_pipeline_column_mode_publishes_column_digest(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            message = MailMessage(
+                "1",
+                "m1",
+                "hello@tldrnewsletter.com",
+                "TLDR: Test",
+                None,
+                "AI\n\nOpenAI agent update https://example.com/ai\n\nCrypto\n\nEthereum market signal https://example.com/eth",
+            )
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([message]),
+                state=StateStore(config.state_db),
+                publisher=publisher,
+            )
+
+            results = pipeline.run(dry_run=False, limit=1, max_drafts=1, mode="column")
+
+        self.assertEqual(results[0].status, "created")
+        self.assertIn("AI、金钱与碳基生物", publisher.published[0][0].title)
+
+
+if __name__ == "__main__":
+    unittest.main()

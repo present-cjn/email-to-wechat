@@ -17,9 +17,9 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="Fetch matching emails and create WeChat drafts.")
     run_parser.add_argument(
         "--mode",
-        choices=("briefing", "article"),
-        default="briefing",
-        help="Draft generation mode. briefing creates a Chinese tech briefing; article preserves the older newsletter flow.",
+        choices=("column", "briefing", "article"),
+        default="column",
+        help="Draft mode. column creates 'AI、金钱与碳基生物'; briefing creates a tech briefing; article preserves the old flow.",
     )
     run_parser.add_argument("--dry-run", action="store_true", help="Render locally without publishing.")
     run_parser.add_argument("--limit", type=int, default=10, help="Maximum messages to process.")
@@ -47,8 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     sample_parser = subparsers.add_parser("render-sample", help="Render a local .eml file.")
     sample_parser.add_argument(
         "--mode",
-        choices=("briefing", "article"),
-        default="briefing",
+        choices=("column", "briefing", "article"),
+        default="column",
         help="Rendering mode for the sample.",
     )
     sample_parser.add_argument("path", help="Path to an .eml file.")

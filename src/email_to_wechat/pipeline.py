@@ -3,6 +3,7 @@ from datetime import date
 from typing import List, Optional
 
 from .briefing import BriefingGenerator, BriefingHTMLRenderer
+from .column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
 from .config import AppConfig
 from .mail import ImapMailbox, parse_email
 from .models import MailMessage, ProcessResult
@@ -34,6 +35,8 @@ class Pipeline:
         self.renderer = WeChatHTMLRenderer()
         self.briefing_generator = BriefingGenerator(config.openai)
         self.briefing_renderer = BriefingHTMLRenderer()
+        self.column_generator = ColumnDigestGenerator(config.openai)
+        self.column_renderer = ColumnDigestHTMLRenderer()
 
     def run(
         self,
@@ -108,7 +111,17 @@ class Pipeline:
             LOGGER.info("selected parser=%s for message id=%s", parser.name, message_id)
             article = parser.parse(message)
             LOGGER.info("parsed article title=%r sections=%d", article.title, len(article.sections))
-            if mode == "briefing":
+            if mode == "column":
+                digest = self.column_generator.generate(article)
+                html = self.column_renderer.render(digest)
+                article_for_publish = digest.to_article()
+                LOGGER.info(
+                    "generated column digest title=%r sections=%d html_chars=%d",
+                    digest.title,
+                    len(digest.sections),
+                    len(html),
+                )
+            elif mode == "briefing":
                 briefing = self.briefing_generator.generate(article)
                 html = self.briefing_renderer.render(briefing)
                 article_for_publish = briefing.to_article()
@@ -157,6 +170,9 @@ class Pipeline:
             message = parse_email(handle.read(), uid=path)
         parser = self.parsers.parser_for(message)
         article = parser.parse(message)
+        if mode == "column":
+            digest = self.column_generator.generate(article)
+            return self.column_renderer.render(digest)
         if mode == "briefing":
             briefing = self.briefing_generator.generate(article)
             return self.briefing_renderer.render(briefing)
