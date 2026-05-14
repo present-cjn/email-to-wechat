@@ -35,6 +35,14 @@ PYTHONPATH=src python3 -m email_to_wechat check-config
 
 `--dry-run` 会输出本地渲染结果，不调用微信公众号接口。
 
+真实创建草稿：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --limit 5
+```
+
+首次建议先用 `render-sample` 和 `run --dry-run` 验证排版与规则，再关闭 dry-run。
+
 ## 配置
 
 复制 `.env.example` 到 `.env` 后填写：
@@ -47,3 +55,20 @@ PYTHONPATH=src python3 -m email_to_wechat check-config
 ## 扩展
 
 新增其他订阅源时，优先新增一个 parser，并在 parser registry 中注册；筛选规则和发布器不需要改动。
+
+## 开发验证
+
+```bash
+PYTHONPATH=src python3 -m unittest
+PYTHONPATH=src python3 -m compileall -q src tests
+```
+
+当前模块边界：
+
+- `mail.py`：IMAP 和 MIME 邮件解析。
+- `rules.py`：邮件筛选规则。
+- `parser.py` / `cleaner.py`：订阅源解析和清洗。
+- `translator.py`：OpenAI 兼容翻译。
+- `renderer.py`：微信公众号 HTML 排版。
+- `wechat.py`：微信公众号草稿箱接口。
+- `pipeline.py`：端到端编排。

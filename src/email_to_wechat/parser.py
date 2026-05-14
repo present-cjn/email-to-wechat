@@ -95,6 +95,8 @@ class TldrParser(NewsletterParser):
             return True
         if len(line) > 80:
             return False
+        if " " not in line:
+            return False
         if re.search(r"https?://", line):
             return False
         return bool(re.match(r"^[A-Z][A-Za-z0-9 &,/+-]+$", line)) and line.count(" ") <= 6
