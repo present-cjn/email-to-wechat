@@ -29,13 +29,16 @@ class HackerNewsSource(BaseSource):
     topstories_url = "https://hacker-news.firebaseio.com/v0/topstories.json"
     item_url = "https://hacker-news.firebaseio.com/v0/item/%s.json"
 
-    def __init__(self, timeout: int = 20) -> None:
+    def __init__(self, timeout: int = 8) -> None:
         self.timeout = timeout
 
     def fetch(self, date_from: Optional[date] = None, date_to: Optional[date] = None, limit: int = 20) -> List[SourceCandidate]:
+        LOGGER.info("fetching Hacker News top stories limit=%d timeout=%ss", limit, self.timeout)
         ids = _read_json(self.topstories_url, self.timeout)
+        scan_limit = min(max(limit * 2, limit), 30)
+        LOGGER.info("Hacker News returned %d story ids; scanning first %d", len(ids), scan_limit)
         candidates = []
-        for item_id in ids[: max(limit * 3, limit)]:
+        for item_id in ids[:scan_limit]:
             item = _read_json(self.item_url % item_id, self.timeout)
             if not isinstance(item, dict) or item.get("type") != "story":
                 continue
@@ -64,10 +67,11 @@ class ArxivSource(BaseSource):
     name = "arxiv"
     endpoint = "https://export.arxiv.org/api/query"
 
-    def __init__(self, timeout: int = 20) -> None:
+    def __init__(self, timeout: int = 8) -> None:
         self.timeout = timeout
 
     def fetch(self, date_from: Optional[date] = None, date_to: Optional[date] = None, limit: int = 20) -> List[SourceCandidate]:
+        LOGGER.info("fetching arXiv papers limit=%d timeout=%ss", limit, self.timeout)
         query = urllib.parse.urlencode(
             {
                 "search_query": "cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:stat.ML",
@@ -107,10 +111,11 @@ class GitHubSearchSource(BaseSource):
     name = "github"
     endpoint = "https://api.github.com/search/repositories"
 
-    def __init__(self, timeout: int = 20) -> None:
+    def __init__(self, timeout: int = 8) -> None:
         self.timeout = timeout
 
     def fetch(self, date_from: Optional[date] = None, date_to: Optional[date] = None, limit: int = 20) -> List[SourceCandidate]:
+        LOGGER.info("fetching GitHub repositories limit=%d timeout=%ss", limit, self.timeout)
         created = ">=%s" % (date_from.isoformat() if date_from else "2020-01-01")
         query = urllib.parse.urlencode(
             {
@@ -153,7 +158,10 @@ class MultiSourceFetcher:
         candidates = []
         for source in self.sources:
             try:
-                candidates.extend(source.fetch(date_from=date_from, date_to=date_to, limit=limit_per_source))
+                LOGGER.info("starting source fetch source=%s", source.name)
+                source_candidates = source.fetch(date_from=date_from, date_to=date_to, limit=limit_per_source)
+                LOGGER.info("finished source fetch source=%s candidates=%d", source.name, len(source_candidates))
+                candidates.extend(source_candidates)
             except SourceFetchError as exc:
                 LOGGER.warning("source %s failed: %s", source.name, exc)
         LOGGER.info("fetched %d total candidates from %d sources", len(candidates), len(self.sources))

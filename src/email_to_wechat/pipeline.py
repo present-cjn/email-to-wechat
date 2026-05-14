@@ -126,6 +126,7 @@ class Pipeline:
             return [ProcessResult(issue_key, "AI、金钱与碳基生物｜%s" % issue, "error", str(exc))]
 
     def _fetch_tldr_candidates(self, date_from: date, date_to: date, limit: int) -> List[SourceCandidate]:
+        LOGGER.info("fetching TLDR fallback emails date_from=%s date_to=%s limit=%d", date_from, date_to, limit)
         messages = self.mailbox.fetch_recent(limit=limit, include_seen=True, date_from=date_from, date_to=date_to)
         candidates = []
         for message in messages:
