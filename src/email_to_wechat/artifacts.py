@@ -1,0 +1,125 @@
+import json
+import os
+from dataclasses import asdict, is_dataclass
+from datetime import date, datetime
+from typing import Any, Dict, Iterable, List, Optional
+
+from .models import ColumnDigest, SourceCandidate
+
+
+class RunArtifactWriter:
+    def __init__(self, base_dir: str = ".runs/column") -> None:
+        self.base_dir = base_dir
+
+    def write_column_run(
+        self,
+        issue: str,
+        date_from: date,
+        date_to: date,
+        raw_candidates: Iterable[SourceCandidate],
+        selected_candidates: Iterable[SourceCandidate],
+        digest: ColumnDigest,
+        html: str,
+        model_payload: Optional[Dict[str, Any]] = None,
+        model_response_raw: str = "",
+        model_response_json: Optional[Dict[str, Any]] = None,
+        model_error: str = "",
+    ) -> str:
+        run_dir = os.path.join(self.base_dir, safe_name(issue))
+        os.makedirs(run_dir, exist_ok=True)
+        raw_list = list(raw_candidates)
+        selected_list = list(selected_candidates)
+        self._write_json(
+            run_dir,
+            "raw_candidates.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": len(raw_list),
+                "by_source": _group_candidates(raw_list),
+                "items": raw_list,
+            },
+        )
+        self._write_json(
+            run_dir,
+            "selected_candidates.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": len(selected_list),
+                "items": selected_list,
+            },
+        )
+        if model_payload is not None:
+            self._write_json(run_dir, "model_request.json", sanitize(model_payload))
+        if model_response_raw:
+            self._write_text(run_dir, "model_response_raw.txt", model_response_raw)
+        if model_response_json is not None:
+            self._write_json(run_dir, "model_response.json", model_response_json)
+        self._write_json(run_dir, "digest.json", digest)
+        self._write_text(run_dir, "preview.html", html)
+        self._write_json(
+            run_dir,
+            "manifest.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "generated_by": digest.metadata.get("generated_by", ""),
+                "model_error": model_error,
+                "raw_candidates": len(raw_list),
+                "selected_candidates": len(selected_list),
+            },
+        )
+        return run_dir
+
+    def _write_json(self, run_dir: str, filename: str, value: Any) -> None:
+        with open(os.path.join(run_dir, filename), "w", encoding="utf-8") as handle:
+            json.dump(to_jsonable(value), handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+
+    def _write_text(self, run_dir: str, filename: str, value: str) -> None:
+        with open(os.path.join(run_dir, filename), "w", encoding="utf-8") as handle:
+            handle.write(value)
+            if value and not value.endswith("\n"):
+                handle.write("\n")
+
+
+def to_jsonable(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if is_dataclass(value):
+        return to_jsonable(asdict(value))
+    if isinstance(value, dict):
+        return {str(key): to_jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [to_jsonable(item) for item in value]
+    return value
+
+
+def sanitize(value: Any) -> Any:
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if any(secret in lowered for secret in ("api_key", "authorization", "password", "secret")):
+                sanitized[key] = "[redacted]"
+            else:
+                sanitized[key] = sanitize(item)
+        return sanitized
+    if isinstance(value, list):
+        return [sanitize(item) for item in value]
+    return value
+
+
+def safe_name(value: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in value)
+
+
+def _group_candidates(candidates: List[SourceCandidate]) -> Dict[str, List[SourceCandidate]]:
+    grouped: Dict[str, List[SourceCandidate]] = {}
+    for candidate in candidates:
+        grouped.setdefault(candidate.source, []).append(candidate)
+    return grouped

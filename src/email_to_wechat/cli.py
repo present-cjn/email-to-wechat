@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     column_parser = subparsers.add_parser("run-column", help="Create one scheduled multi-source column draft.")
     column_parser.add_argument("--dry-run", action="store_true", help="Render locally without publishing.")
+    column_parser.add_argument("--no-publish", action="store_true", help="Alias for --dry-run in the local review workflow.")
     column_parser.add_argument(
         "--schedule",
         choices=("mwf", "mf"),
@@ -61,6 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
     column_parser.add_argument("--include-used", action="store_true", help="Allow URLs used in previous issues.")
     column_parser.add_argument("--no-tldr", action="store_true", help="Do not include TLDR email fallback candidates.")
     column_parser.add_argument("--mail-limit", type=int, default=20, help="Maximum TLDR fallback emails to inspect.")
+    column_parser.add_argument("--save-run", action="store_true", help="Save local candidates, model payload/response, digest, and HTML preview.")
+    column_parser.add_argument("--runs-dir", default=".runs/column", help="Directory for --save-run outputs.")
+    column_parser.add_argument(
+        "--allow-fallback-draft",
+        action="store_true",
+        help="Allow real WeChat draft creation when model generation fell back to deterministic draft.",
+    )
     column_parser.add_argument(
         "--reprocess",
         action="store_true",
@@ -151,7 +159,8 @@ def main(argv=None) -> int:
 
     if args.command == "run-column":
         try:
-            if args.reprocess and args.dry_run:
+            dry_run = args.dry_run or args.no_publish
+            if args.reprocess and dry_run:
                 raise ConfigError("--reprocess is only for real publishing")
             if bool(args.date_from) != bool(args.date_to):
                 raise ConfigError("--from and --to must be used together")
@@ -173,7 +182,7 @@ def main(argv=None) -> int:
                 date_to = window.date_to
                 issue = args.issue or window.issue
             results = pipeline.run_column(
-                dry_run=args.dry_run,
+                dry_run=dry_run,
                 issue=issue,
                 date_from=date_from,
                 date_to=date_to,
@@ -183,6 +192,9 @@ def main(argv=None) -> int:
                 ignore_state=args.reprocess,
                 include_tldr=not args.no_tldr,
                 mail_limit=args.mail_limit,
+                save_run=args.save_run,
+                runs_dir=args.runs_dir,
+                allow_fallback_draft=args.allow_fallback_draft,
             )
         except Exception as exc:
             logging.getLogger(__name__).error("run-column failed: %s", exc)

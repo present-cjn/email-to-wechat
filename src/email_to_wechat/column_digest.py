@@ -38,8 +38,14 @@ class ColumnDigestGenerator:
     def __init__(self, config: OpenAIConfig, timeout: int = 90) -> None:
         self.config = config
         self.timeout = timeout
+        self.last_model_payload = None
+        self.last_http_response_raw = ""
+        self.last_model_content = ""
+        self.last_model_json = None
+        self.last_error = ""
 
     def generate(self, article: Article) -> ColumnDigest:
+        self._reset_trace()
         candidates = self._candidate_items(article)
         LOGGER.info(
             "column digest candidates after filtering=%d ai=%d money=%d other=%d",
@@ -52,6 +58,7 @@ class ColumnDigestGenerator:
             try:
                 return self._generate_with_model(article, candidates)
             except TranslationError as exc:
+                self.last_error = str(exc)
                 LOGGER.warning("column digest generation failed: %s; using deterministic fallback", exc)
         return self._fallback_digest(article, candidates)
 
@@ -62,6 +69,7 @@ class ColumnDigestGenerator:
         date_from: date,
         date_to: date,
     ) -> ColumnDigest:
+        self._reset_trace()
         article = Article(
             title="AI、金钱与碳基生物｜%s" % issue,
             source="multi-source",
@@ -86,8 +94,16 @@ class ColumnDigestGenerator:
             try:
                 return self._generate_with_model(article, payload_candidates)
             except TranslationError as exc:
+                self.last_error = str(exc)
                 LOGGER.warning("column digest generation failed: %s; using deterministic fallback", exc)
         return self._fallback_digest(article, payload_candidates)
+
+    def _reset_trace(self) -> None:
+        self.last_model_payload = None
+        self.last_http_response_raw = ""
+        self.last_model_content = ""
+        self.last_model_json = None
+        self.last_error = ""
 
     def _candidate_items(self, article: Article) -> List[Dict[str, Any]]:
         candidates = []
@@ -148,6 +164,7 @@ class ColumnDigestGenerator:
 
     def _generate_with_model(self, article: Article, candidates: List[Dict[str, Any]]) -> ColumnDigest:
         payload = self._payload(article, candidates)
+        self.last_model_payload = payload
         LOGGER.info(
             "sending column digest request model=%s endpoint=%s candidates=%d",
             self.config.model,
@@ -167,6 +184,7 @@ class ColumnDigestGenerator:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 status = getattr(response, "status", None) or getattr(response, "code", None)
                 raw = response.read().decode("utf-8")
+                self.last_http_response_raw = raw
                 LOGGER.info("column digest response received status=%s chars=%d", status, len(raw))
         except urllib.error.HTTPError as exc:
             body = _safe_response_body(exc)
@@ -184,6 +202,7 @@ class ColumnDigestGenerator:
         except (KeyError, IndexError, TypeError) as exc:
             LOGGER.warning("unexpected column digest response shape: %s", _truncate(json.dumps(data, ensure_ascii=False)))
             raise TranslationError("unexpected column digest response shape") from exc
+        self.last_model_content = content
         return self._digest_from_json(article, candidates, content)
 
     def _payload(self, article: Article, candidates: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -201,13 +220,16 @@ class ColumnDigestGenerator:
         return {
             "model": self.config.model,
             "temperature": 0.45,
+            "response_format": {"type": "json_object"},
             "messages": [
                 {
                     "role": "system",
                     "content": (
                         "You are writing a Chinese WeChat column named 'AI、金钱与碳基生物'. "
                         "Use candidate tech-news items as factual input. Return only JSON with title, issue, intro, sections. "
+                        "Return a single valid JSON object. Do not return markdown. Do not omit quotes. "
                         "The output must have exactly three sections with keys ai, money, carbon. "
+                        "The sections field must be an array, not an object. "
                         "AI section: 2-3 items about AI, models, tools, agents, research, infrastructure. "
                         "Money section: 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, "
                         "funding, acquisitions, revenue, product pricing, or business model shifts. "
@@ -234,6 +256,7 @@ class ColumnDigestGenerator:
         except json.JSONDecodeError as exc:
             LOGGER.warning("column digest model content was not JSON: %s", _truncate(content))
             raise TranslationError("column digest model content was not valid JSON") from exc
+        self.last_model_json = parsed
         sections = []
         raw_sections = {}
         for section in parsed.get("sections", []):

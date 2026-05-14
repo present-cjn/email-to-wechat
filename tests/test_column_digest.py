@@ -1,7 +1,9 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import date, datetime
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from email_to_wechat.column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
@@ -91,6 +93,7 @@ class ColumnDigestTests(unittest.TestCase):
             digest = ColumnDigestGenerator(config).generate(sample_article())
 
         self.assertEqual(len(digest.sections), 3)
+        self.assertEqual(ColumnDigestGenerator(config)._payload(sample_article(), [])["response_format"], {"type": "json_object"})
         self.assertEqual(digest.sections[0].items[0].source_links, ["https://example.com/ai"])
         self.assertEqual(digest.sections[2].commentary, "AI 在写代码，钱在找故事，人类在刷新余额。")
 
@@ -249,7 +252,7 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(results[0].status, "created")
         self.assertIn("AI、金钱与碳基生物", publisher.published[0][0].title)
 
-    def test_pipeline_run_column_publishes_single_multi_source_issue(self):
+    def test_pipeline_run_column_refuses_fallback_draft_by_default(self):
         class FakeSourceFetcher:
             def fetch(self, date_from, date_to, limit_per_source):
                 return [
@@ -282,6 +285,78 @@ class ColumnDigestTests(unittest.TestCase):
                 date_to=date(2026, 5, 18),
                 include_tldr=False,
             )
+
+        self.assertEqual(first[0].status, "skipped")
+        self.assertEqual(first[0].detail, "fallback draft refused")
+        self.assertEqual(len(publisher.published), 0)
+
+    def test_pipeline_run_column_can_publish_model_issue_and_save_artifacts(self):
+        class FakeSourceFetcher:
+            def fetch(self, date_from, date_to, limit_per_source):
+                return [
+                    SourceCandidate(
+                        "hackernews",
+                        "OpenAI model launch",
+                        "AI model improves coding.",
+                        "https://example.com/ai",
+                        datetime(2026, 5, 17),
+                        100,
+                    )
+                ]
+
+        generated = {
+            "title": "AI、金钱与碳基生物｜测试期",
+            "issue": "2026-05-18",
+            "intro": "今天继续观察。",
+            "sections": [
+                {
+                    "key": "ai",
+                    "items": [
+                        {
+                            "title": "模型发布",
+                            "summary": "OpenAI 发布模型。",
+                            "significance": "模型能力仍是生态核心变量。",
+                            "source_indexes": [0],
+                        }
+                    ],
+                },
+                {"key": "money", "items": []},
+                {"key": "carbon", "commentary": "工具继续变强，人类继续判断哪些变化真的有用。"},
+            ],
+        }
+        response = Mock()
+        response.status = 200
+        response.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": json.dumps(generated, ensure_ascii=False)}}]}
+        ).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = replace(
+                test_config(temp_dir + "/state.sqlite"),
+                openai=OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN"),
+            )
+            publisher = FakePublisher()
+            state = StateStore(config.state_db)
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([]),
+                state=state,
+                publisher=publisher,
+                source_fetcher=FakeSourceFetcher(),
+            )
+
+            with patch("urllib.request.urlopen", return_value=response):
+                first = pipeline.run_column(
+                    dry_run=False,
+                    issue="2026-05-18",
+                    date_from=date(2026, 5, 15),
+                    date_to=date(2026, 5, 18),
+                    include_tldr=False,
+                    save_run=True,
+                    runs_dir=temp_dir + "/runs",
+                )
             second = pipeline.run_column(
                 dry_run=False,
                 issue="2026-05-18",
@@ -290,11 +365,25 @@ class ColumnDigestTests(unittest.TestCase):
                 include_tldr=False,
             )
             used_url_recorded = state.is_used_url("https://example.com/ai")
+            run_dir = temp_dir + "/runs/2026-05-18"
+            artifact_files_exist = [
+                os.path.exists(run_dir + "/raw_candidates.json"),
+                os.path.exists(run_dir + "/selected_candidates.json"),
+                os.path.exists(run_dir + "/model_request.json"),
+                os.path.exists(run_dir + "/model_response_raw.txt"),
+                os.path.exists(run_dir + "/model_response.json"),
+                os.path.exists(run_dir + "/digest.json"),
+                os.path.exists(run_dir + "/preview.html"),
+            ]
+            with open(run_dir + "/model_request.json", encoding="utf-8") as handle:
+                model_request_text = handle.read()
 
         self.assertEqual(first[0].status, "created")
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
         self.assertTrue(used_url_recorded)
+        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True])
+        self.assertNotIn("Bearer", model_request_text)
 
     def test_pipeline_run_column_dry_run_reports_generation_path(self):
         class FakeSourceFetcher:
@@ -326,10 +415,68 @@ class ColumnDigestTests(unittest.TestCase):
                 date_from=date(2026, 5, 15),
                 date_to=date(2026, 5, 18),
                 include_tldr=False,
+                save_run=True,
+                runs_dir=temp_dir + "/runs",
             )
 
         self.assertEqual(results[0].status, "dry-run")
         self.assertIn("generated_by=fallback", results[0].detail)
+        self.assertIn("artifacts=", results[0].detail)
+
+    def test_pipeline_run_column_saves_bad_model_response_for_review(self):
+        class FakeSourceFetcher:
+            def fetch(self, date_from, date_to, limit_per_source):
+                return [
+                    SourceCandidate(
+                        "hackernews",
+                        "OpenAI model launch",
+                        "AI model improves coding.",
+                        "https://example.com/ai",
+                        datetime(2026, 5, 17),
+                        100,
+                    )
+                ]
+
+        response = Mock()
+        response.status = 200
+        response.read.return_value = json.dumps({"choices": [{"message": {"content": '{"title":"bad"'}}]}).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = replace(
+                test_config(temp_dir + "/state.sqlite"),
+                openai=OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN"),
+            )
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([]),
+                state=StateStore(config.state_db),
+                publisher=FakePublisher(),
+                source_fetcher=FakeSourceFetcher(),
+            )
+
+            with patch("urllib.request.urlopen", return_value=response):
+                results = pipeline.run_column(
+                    dry_run=True,
+                    issue="2026-05-18",
+                    date_from=date(2026, 5, 15),
+                    date_to=date(2026, 5, 18),
+                    include_tldr=False,
+                    save_run=True,
+                    runs_dir=temp_dir + "/runs",
+                )
+            run_dir = temp_dir + "/runs/2026-05-18"
+            raw_exists = os.path.exists(run_dir + "/model_response_raw.txt")
+            parsed_exists = os.path.exists(run_dir + "/model_response.json")
+            with open(run_dir + "/model_response_raw.txt", encoding="utf-8") as handle:
+                raw_text = handle.read()
+
+        self.assertEqual(results[0].status, "dry-run")
+        self.assertIn("generated_by=fallback", results[0].detail)
+        self.assertTrue(raw_exists)
+        self.assertFalse(parsed_exists)
+        self.assertIn('{"title":"bad"', raw_text)
 
 
 if __name__ == "__main__":

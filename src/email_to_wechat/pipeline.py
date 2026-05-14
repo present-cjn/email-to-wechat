@@ -3,6 +3,7 @@ from datetime import date
 from typing import List, Optional
 
 from .aggregator import CandidateAggregator, normalize_url
+from .artifacts import RunArtifactWriter
 from .briefing import BriefingGenerator, BriefingHTMLRenderer
 from .column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
 from .config import AppConfig
@@ -54,10 +55,13 @@ class Pipeline:
         ignore_state: bool = False,
         include_tldr: bool = True,
         mail_limit: int = 20,
+        save_run: bool = False,
+        runs_dir: str = ".runs/column",
+        allow_fallback_draft: bool = False,
     ) -> List[ProcessResult]:
         issue_key = "column:%s" % issue
         LOGGER.info(
-            "starting column run dry_run=%s issue=%s date_from=%s date_to=%s limit_per_source=%s max_candidates=%s include_used=%s ignore_state=%s include_tldr=%s",
+            "starting column run dry_run=%s issue=%s date_from=%s date_to=%s limit_per_source=%s max_candidates=%s include_used=%s ignore_state=%s include_tldr=%s save_run=%s runs_dir=%s allow_fallback_draft=%s",
             dry_run,
             issue,
             date_from,
@@ -67,6 +71,9 @@ class Pipeline:
             include_used,
             ignore_state,
             include_tldr,
+            save_run,
+            runs_dir,
+            allow_fallback_draft,
         )
         if not ignore_state and self.state.is_issue_published(issue_key):
             LOGGER.info("skipping issue=%s: already published", issue)
@@ -76,8 +83,9 @@ class Pipeline:
             candidates = self.source_fetcher.fetch(date_from=date_from, date_to=date_to, limit_per_source=limit_per_source)
             if include_tldr:
                 candidates.extend(self._fetch_tldr_candidates(date_from, date_to, mail_limit))
+            raw_candidates = list(candidates)
             selected = CandidateAggregator(is_used_url=self.state.is_used_url).aggregate(
-                candidates,
+                raw_candidates,
                 date_from=date_from,
                 date_to=date_to,
                 max_candidates=max_candidates,
@@ -89,6 +97,23 @@ class Pipeline:
 
             digest = self.column_generator.generate_from_sources(selected, issue, date_from, date_to)
             html = self.column_renderer.render(digest)
+            artifact_dir = ""
+            if save_run:
+                response_raw = self.column_generator.last_model_content or self.column_generator.last_http_response_raw
+                artifact_dir = RunArtifactWriter(runs_dir).write_column_run(
+                    issue=issue,
+                    date_from=date_from,
+                    date_to=date_to,
+                    raw_candidates=raw_candidates,
+                    selected_candidates=selected,
+                    digest=digest,
+                    html=html,
+                    model_payload=self.column_generator.last_model_payload,
+                    model_response_raw=response_raw,
+                    model_response_json=self.column_generator.last_model_json,
+                    model_error=self.column_generator.last_error,
+                )
+                LOGGER.info("saved column run artifacts to %s", artifact_dir)
             LOGGER.info(
                 "generated scheduled column issue=%s title=%r sections=%d html_chars=%d generated_by=%s",
                 issue,
@@ -99,7 +124,16 @@ class Pipeline:
             )
             if dry_run:
                 detail = "%d html chars, generated_by=%s" % (len(html), digest.metadata.get("generated_by", "unknown"))
+                if artifact_dir:
+                    detail += ", artifacts=%s" % artifact_dir
                 return [ProcessResult(issue_key, digest.title, "dry-run", detail)]
+
+            if digest.metadata.get("generated_by") == "fallback" and not allow_fallback_draft:
+                detail = "fallback draft refused"
+                if artifact_dir:
+                    detail += ", artifacts=%s" % artifact_dir
+                LOGGER.warning("refusing to create WeChat draft for issue=%s because generated_by=fallback", issue)
+                return [ProcessResult(issue_key, digest.title, "skipped", detail)]
 
             LOGGER.info("creating WeChat draft for issue=%s", issue)
             draft = self.publisher.publish(digest.to_article(), html)

@@ -4,6 +4,7 @@
 .agents/
 .codex/
 .state/
+.runs/
 __pycache__/
 *.py[cod]
 .pytest_cache/

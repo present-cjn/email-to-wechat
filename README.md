@@ -35,7 +35,7 @@ PYTHONPATH=src python3 -m email_to_wechat render-sample samples/tldr.eml
 PYTHONPATH=src python3 -m email_to_wechat check-config
 ```
 
-`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。
+`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、模型请求、模型原始返回和本地 HTML 预览保存到 `.runs/column/<issue>/`。
 
 真实创建草稿：
 
@@ -52,7 +52,7 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
 新的栏目主线建议使用 `run-column`。默认 `--schedule mwf` 只在周一、周三、周五运行：
 
 ```bash
-PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run
+PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run --save-run
 ```
 
 真实创建草稿：
@@ -61,10 +61,16 @@ PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run
 PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf
 ```
 
+真实创建草稿时，如果模型生成失败并退回 fallback，默认会拒绝创建公众号草稿。确实要创建 fallback 调试草稿时，必须显式加：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --allow-fallback-draft
+```
+
 周一会抓取上周五到周日，周三抓取周一到周二，周五抓取周三到周四。非发布日会直接跳过；测试时可以指定窗口：
 
 ```bash
-PYTHONPATH=src python3 -m email_to_wechat run-column --from 2026-05-15 --to 2026-05-18 --issue 2026-05-18 --dry-run
+PYTHONPATH=src python3 -m email_to_wechat run-column --from 2026-05-15 --to 2026-05-18 --issue 2026-05-18 --dry-run --save-run
 ```
 
 如果某期已经创建过草稿，默认不会重复创建；确认要重建时使用：
