@@ -1,5 +1,6 @@
 import json
 import logging
+import socket
 import urllib.error
 import urllib.request
 from typing import Any, Dict
@@ -26,6 +27,15 @@ class OpenAICompatibleTranslator:
             LOGGER.warning("translation enabled but OPENAI_API_KEY is empty; keeping original article")
             return article
 
+        section_count = len(article.sections)
+        item_count = sum(len(section.items) for section in article.sections)
+        LOGGER.info(
+            "sending translation request model=%s sections=%d items=%d target=%s",
+            self.config.model,
+            section_count,
+            item_count,
+            self.config.target_language,
+        )
         payload = self._payload(article)
         request = urllib.request.Request(
             self.config.endpoint(),
@@ -39,11 +49,18 @@ class OpenAICompatibleTranslator:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, json.JSONDecodeError) as exc:
             raise TranslationError(str(exc)) from exc
 
         content = self._extract_content(data)
-        return self._article_from_json(article, content)
+        translated = self._article_from_json(article, content)
+        LOGGER.info(
+            "translation response accepted title_translated=%s sections=%d items=%d",
+            translated.title != article.title,
+            len(translated.sections),
+            sum(len(section.items) for section in translated.sections),
+        )
+        return translated
 
     def _payload(self, article: Article) -> Dict[str, Any]:
         content = {
@@ -52,7 +69,7 @@ class OpenAICompatibleTranslator:
             "sections": [
                 {
                     "title": section.title,
-                    "body": section.body,
+                    "body": "",
                     "items": [
                         {"title": item.title, "summary": item.summary}
                         for item in section.items
@@ -68,8 +85,12 @@ class OpenAICompatibleTranslator:
                 {
                     "role": "system",
                     "content": (
-                        "Translate the newsletter into %s for a WeChat public account draft. "
-                        "Use natural, concise Chinese. Do not write Markdown or HTML. "
+                        "You are editing an English tech newsletter into a Chinese WeChat public account draft. "
+                        "Rewrite into natural, concise %s, not literal translation. "
+                        "Make titles readable for Chinese readers, keep technical terms recognizable, "
+                        "and turn each item into 1-2 short, informative Chinese sentences. "
+                        "Do not hype, do not add facts, and do not mention that this is translated. "
+                        "Do not write Markdown or HTML. "
                         "Return only JSON with keys title, digest, sections. "
                         "sections must be a list of objects with title, body, and items. "
                         "items must keep the same order and count as the input, with title and summary only. "
@@ -90,6 +111,7 @@ class OpenAICompatibleTranslator:
 
     @staticmethod
     def _article_from_json(original: Article, content: str) -> Article:
+        content = OpenAICompatibleTranslator._strip_json_fence(content)
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError as exc:
@@ -129,3 +151,15 @@ class OpenAICompatibleTranslator:
             original_message_id=original.original_message_id,
             metadata=dict(original.metadata, translated="true"),
         )
+
+    @staticmethod
+    def _strip_json_fence(content: str) -> str:
+        stripped = content.strip()
+        if stripped.startswith("```"):
+            lines = stripped.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            stripped = "\n".join(lines).strip()
+        return stripped

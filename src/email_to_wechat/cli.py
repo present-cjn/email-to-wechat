@@ -1,8 +1,10 @@
 import argparse
 import logging
 import sys
+from datetime import datetime
 
 from .config import AppConfig, ConfigError
+from .date_window import single_day_window, yesterday_window
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,6 +24,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum matching messages to render or publish. Real runs default to 1; dry runs default to unlimited.",
     )
     run_parser.add_argument("--include-seen", action="store_true", help="Include already-seen IMAP messages.")
+    date_group = run_parser.add_mutually_exclusive_group()
+    date_group.add_argument("--yesterday", action="store_true", help="Process yesterday's messages by local date.")
+    date_group.add_argument("--date", help="Process messages from a local date in YYYY-MM-DD format.")
+    run_parser.add_argument(
+        "--ignore-state",
+        action="store_true",
+        help="Dry-run already processed messages. Refused for real publishing.",
+    )
+    run_parser.add_argument(
+        "--reprocess",
+        action="store_true",
+        help="Allow real publishing for already processed messages. Use with --max-drafts for controlled rebuilds.",
+    )
 
     sample_parser = subparsers.add_parser("render-sample", help="Render a local .eml file.")
     sample_parser.add_argument("path", help="Path to an .eml file.")
@@ -61,14 +76,31 @@ def main(argv=None) -> int:
     pipeline = Pipeline(config)
     if args.command == "run":
         try:
+            if args.ignore_state and not args.dry_run:
+                raise ConfigError("--ignore-state is only allowed with --dry-run")
+            if args.reprocess and args.dry_run:
+                raise ConfigError("--reprocess is only for real publishing; use --ignore-state for dry-run")
             max_drafts = args.max_drafts
             if max_drafts is None and not args.dry_run:
                 max_drafts = 1
+            date_from = None
+            date_to = None
+            if args.yesterday:
+                date_from, date_to = yesterday_window()
+            elif args.date:
+                try:
+                    target_date = datetime.strptime(args.date, "%Y-%m-%d").date()
+                except ValueError as exc:
+                    raise ConfigError("--date must use YYYY-MM-DD") from exc
+                date_from, date_to = single_day_window(target_date)
             results = pipeline.run(
                 dry_run=args.dry_run,
                 limit=args.limit,
                 include_seen=args.include_seen,
                 max_drafts=max_drafts,
+                date_from=date_from,
+                date_to=date_to,
+                ignore_state=args.ignore_state or args.reprocess,
             )
         except Exception as exc:
             logging.getLogger(__name__).error("run failed: %s", exc)

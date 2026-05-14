@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from typing import List, Optional
 
 from .config import AppConfig
@@ -37,20 +38,31 @@ class Pipeline:
         limit: int,
         include_seen: bool = False,
         max_drafts: Optional[int] = None,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+        ignore_state: bool = False,
     ) -> List[ProcessResult]:
         LOGGER.info(
-            "starting pipeline dry_run=%s limit=%s include_seen=%s max_drafts=%s",
+            "starting pipeline dry_run=%s limit=%s include_seen=%s max_drafts=%s date_from=%s date_to=%s ignore_state=%s",
             dry_run,
             limit,
             include_seen,
             max_drafts,
+            date_from,
+            date_to,
+            ignore_state,
         )
         results = []
-        messages = self.mailbox.fetch_recent(limit=limit, include_seen=include_seen)
+        messages = self.mailbox.fetch_recent(
+            limit=limit,
+            include_seen=include_seen,
+            date_from=date_from,
+            date_to=date_to,
+        )
         LOGGER.info("mailbox returned %d messages", len(messages))
         draft_candidates = 0
         for message in messages:
-            if self._is_new_match(message):
+            if self._is_processable_match(message, ignore_state=ignore_state):
                 if max_drafts is not None and draft_candidates >= max_drafts:
                     LOGGER.info(
                         "skipping message id=%s: max_drafts=%s reached",
@@ -62,21 +74,21 @@ class Pipeline:
                     )
                     continue
                 draft_candidates += 1
-            results.append(self.process_message(message, dry_run=dry_run))
+            results.append(self.process_message(message, dry_run=dry_run, ignore_state=ignore_state))
         LOGGER.info("pipeline finished with %d results", len(results))
         return results
 
-    def _is_new_match(self, message: MailMessage) -> bool:
+    def _is_processable_match(self, message: MailMessage, ignore_state: bool) -> bool:
         message_id = message.stable_id()
-        return self.rule.matches(message) and not self.state.is_processed(message_id)
+        return self.rule.matches(message) and (ignore_state or not self.state.is_processed(message_id))
 
-    def process_message(self, message: MailMessage, dry_run: bool) -> ProcessResult:
+    def process_message(self, message: MailMessage, dry_run: bool, ignore_state: bool = False) -> ProcessResult:
         message_id = message.stable_id()
         LOGGER.info("processing message id=%s subject=%r sender=%r", message_id, message.subject, message.sender)
         if not self.rule.matches(message):
             LOGGER.info("skipping message id=%s: rule did not match", message_id)
             return ProcessResult(message_id, message.subject, "skipped", "rule did not match")
-        if self.state.is_processed(message_id):
+        if not ignore_state and self.state.is_processed(message_id):
             LOGGER.info("skipping message id=%s: already processed", message_id)
             return ProcessResult(message_id, message.subject, "skipped", "already processed")
 

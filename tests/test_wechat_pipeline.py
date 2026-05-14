@@ -24,8 +24,17 @@ def test_config(state_db):
 class FakeMailbox:
     def __init__(self, messages):
         self.messages = messages
+        self.calls = []
 
-    def fetch_recent(self, limit=10, include_seen=False):
+    def fetch_recent(self, limit=10, include_seen=False, date_from=None, date_to=None):
+        self.calls.append(
+            {
+                "limit": limit,
+                "include_seen": include_seen,
+                "date_from": date_from,
+                "date_to": date_to,
+            }
+        )
         return self.messages[:limit]
 
 
@@ -94,6 +103,34 @@ class PipelineTests(unittest.TestCase):
 
         self.assertEqual(first[0].status, "created")
         self.assertEqual(second[0].status, "skipped")
+        self.assertEqual(len(publisher.published), 1)
+
+    def test_dry_run_ignore_state_reprocesses_processed_message_without_publishing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            message = MailMessage("1", "m1", "hello@tldrnewsletter.com", "TLDR: Test", None, "Body")
+            state = StateStore(config.state_db)
+            state.mark_processed("m1", "TLDR: Test", status="published", draft_media_id="old")
+            pipeline = Pipeline(config, mailbox=FakeMailbox([message]), state=state, publisher=publisher)
+
+            results = pipeline.run(dry_run=True, limit=1, ignore_state=True)
+
+        self.assertEqual(results[0].status, "dry-run")
+        self.assertEqual(publisher.published, [])
+
+    def test_real_run_can_reprocess_processed_message_when_explicit(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            message = MailMessage("1", "m1", "hello@tldrnewsletter.com", "TLDR: Test", None, "Body")
+            state = StateStore(config.state_db)
+            state.mark_processed("m1", "TLDR: Test", status="published", draft_media_id="old")
+            pipeline = Pipeline(config, mailbox=FakeMailbox([message]), state=state, publisher=publisher)
+
+            results = pipeline.run(dry_run=False, limit=1, max_drafts=1, ignore_state=True)
+
+        self.assertEqual(results[0].status, "created")
         self.assertEqual(len(publisher.published), 1)
 
     def test_max_drafts_limits_matching_messages(self):

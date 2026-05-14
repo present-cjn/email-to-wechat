@@ -2,13 +2,14 @@ import email
 import imaplib
 import logging
 import socket
-from datetime import datetime
+from datetime import date, datetime
 from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import parsedate_to_datetime
 from typing import Iterable, List, Optional
 
 from .config import ImapConfig
+from .date_window import format_imap_date
 from .models import MailMessage
 
 LOGGER = logging.getLogger(__name__)
@@ -109,8 +110,14 @@ class ImapMailbox:
         finally:
             socket.setdefaulttimeout(previous_timeout)
 
-    def fetch_recent(self, limit: int = 10, include_seen: bool = False) -> List[MailMessage]:
-        criteria = "ALL" if include_seen else "UNSEEN"
+    def fetch_recent(
+        self,
+        limit: int = 10,
+        include_seen: bool = False,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+    ) -> List[MailMessage]:
+        criteria = self._search_criteria(include_seen=include_seen, date_from=date_from, date_to=date_to)
         with self._connect() as client:
             LOGGER.info("logging in to IMAP as %s", self.config.username)
             client.login(self.config.username, self.config.password)
@@ -119,8 +126,8 @@ class ImapMailbox:
             if status != "OK":
                 raise MailError("failed to select mailbox %s" % self.config.mailbox)
 
-            LOGGER.info("searching mailbox with criteria=%s", criteria)
-            status, data = client.uid("search", None, criteria)
+            LOGGER.info("searching mailbox with criteria=%s", " ".join(criteria))
+            status, data = client.uid("search", None, *criteria)
             if status != "OK":
                 raise MailError("failed to search mailbox with %s" % criteria)
             uids = data[0].split()
@@ -138,6 +145,17 @@ class ImapMailbox:
                 LOGGER.info("fetched uid=%s subject=%r sender=%r", uid, message.subject, message.sender)
                 messages.append(message)
             return messages
+
+    @staticmethod
+    def _search_criteria(include_seen: bool, date_from: Optional[date], date_to: Optional[date]):
+        if date_from or date_to:
+            criteria = []
+            if date_from:
+                criteria.extend(["SINCE", format_imap_date(date_from)])
+            if date_to:
+                criteria.extend(["BEFORE", format_imap_date(date_to)])
+            return tuple(criteria)
+        return ("ALL",) if include_seen else ("UNSEEN",)
 
     @staticmethod
     def _raw_from_fetch(fetched) -> bytes:

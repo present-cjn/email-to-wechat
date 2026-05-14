@@ -77,9 +77,8 @@ class ContentPipelineTests(unittest.TestCase):
             "sections": [{"title": "段落", "body": "正文", "items": [{"title": "条目", "summary": "内容"}]}],
         }
         response = Mock()
-        response.read.return_value = json.dumps(
-            {"choices": [{"message": {"content": json.dumps(translated, ensure_ascii=False)}}]}
-        ).encode("utf-8")
+        fenced_json = "```json\n%s\n```" % json.dumps(translated, ensure_ascii=False)
+        response.read.return_value = json.dumps({"choices": [{"message": {"content": fenced_json}}]}).encode("utf-8")
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=None)
 
@@ -98,6 +97,29 @@ class ContentPipelineTests(unittest.TestCase):
         self.assertEqual(result.sections[0].body, "正文")
         self.assertEqual(result.sections[0].items[0].title, "条目")
         self.assertEqual(result.sections[0].items[0].links, ["https://example.com"])
+
+    def test_translator_payload_omits_raw_section_body(self):
+        config = OpenAIConfig(
+            base_url="https://api.example.com/v1",
+            api_key="key",
+            model="model",
+            translation_enabled=True,
+            target_language="zh-CN",
+        )
+        article = Article(
+            "Title",
+            "tldr",
+            None,
+            "Digest",
+            [ArticleSection("S", "Very long raw body", items=[ArticleItem("Item", "Summary", [])])],
+            "m1",
+        )
+
+        payload = OpenAICompatibleTranslator(config)._payload(article)
+        user_content = json.loads(payload["messages"][1]["content"])
+
+        self.assertEqual(user_content["sections"][0]["body"], "")
+        self.assertEqual(user_content["sections"][0]["items"][0]["summary"], "Summary")
 
 
 if __name__ == "__main__":

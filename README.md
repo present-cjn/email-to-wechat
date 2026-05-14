@@ -29,6 +29,7 @@ PYTHONPATH=src python3 -m email_to_wechat run --dry-run --limit 1
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --dry-run
+PYTHONPATH=src python3 -m email_to_wechat run --dry-run --yesterday --limit 100 --max-drafts 1 --ignore-state
 PYTHONPATH=src python3 -m email_to_wechat render-sample samples/tldr.eml
 PYTHONPATH=src python3 -m email_to_wechat check-config
 ```
@@ -45,6 +46,24 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 5
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
+```
+
+日常自动任务建议按本地时区读取昨天邮件，不依赖未读状态：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --yesterday --limit 100
+```
+
+测试旧邮件的新翻译/新排版时，使用 dry-run 的 `--ignore-state`，它不会创建草稿：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --dry-run --yesterday --limit 100 --max-drafts 1 --ignore-state
+```
+
+确认效果后，如果需要用已处理过的邮件重新创建 1 篇测试草稿，显式使用 `--reprocess`：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --yesterday --limit 100 --max-drafts 1 --reprocess
 ```
 
 首次建议先用 `render-sample` 和 `run --dry-run` 验证排版与规则，再关闭 dry-run。
