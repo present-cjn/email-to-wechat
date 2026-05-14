@@ -14,7 +14,7 @@ def test_config(state_db):
     return AppConfig(
         log_level="INFO",
         state_db=state_db,
-        imap=ImapConfig("imap.example.com", 993, "user", "pass"),
+        imap=ImapConfig("imap.example.com", 993, "user", "pass", timeout_seconds=15),
         mail_rule=MailRuleConfig(from_contains="tldr", subject_contains="tldr"),
         openai=OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN"),
         wechat=WeChatConfig("appid", "secret", "author", "cover"),
@@ -95,6 +95,42 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(first[0].status, "created")
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
+
+    def test_max_drafts_limits_matching_messages(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            messages = [
+                MailMessage("1", "m1", "hello@tldrnewsletter.com", "TLDR: One", None, "Body"),
+                MailMessage("2", "m2", "hello@tldrnewsletter.com", "TLDR: Two", None, "Body"),
+            ]
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox(messages),
+                state=StateStore(config.state_db),
+                publisher=publisher,
+            )
+
+            results = pipeline.run(dry_run=False, limit=2, max_drafts=1)
+
+        self.assertEqual(results[0].status, "created")
+        self.assertEqual(results[1].status, "skipped")
+        self.assertEqual(results[1].detail, "max drafts reached")
+        self.assertEqual(len(publisher.published), 1)
+
+    def test_empty_mailbox_returns_no_results(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([]),
+                state=StateStore(config.state_db),
+                publisher=FakePublisher(),
+            )
+
+            results = pipeline.run(dry_run=True, limit=1)
+
+        self.assertEqual(results, [])
 
 
 if __name__ == "__main__":

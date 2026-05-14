@@ -1,5 +1,7 @@
 import email
 import imaplib
+import logging
+import socket
 from datetime import datetime
 from email.header import decode_header, make_header
 from email.message import Message
@@ -8,6 +10,8 @@ from typing import Iterable, List, Optional
 
 from .config import ImapConfig
 from .models import MailMessage
+
+LOGGER = logging.getLogger(__name__)
 
 
 class MailError(RuntimeError):
@@ -86,31 +90,53 @@ class ImapMailbox:
         self.config = config
 
     def _connect(self):
-        if self.config.use_ssl:
-            return imaplib.IMAP4_SSL(self.config.host, self.config.port)
-        return imaplib.IMAP4(self.config.host, self.config.port)
+        LOGGER.info(
+            "connecting to IMAP host=%s port=%s ssl=%s timeout=%ss",
+            self.config.host,
+            self.config.port,
+            self.config.use_ssl,
+            self.config.timeout_seconds,
+        )
+        previous_timeout = socket.getdefaulttimeout()
+        try:
+            if self.config.timeout_seconds > 0:
+                socket.setdefaulttimeout(self.config.timeout_seconds)
+            if self.config.use_ssl:
+                return imaplib.IMAP4_SSL(self.config.host, self.config.port)
+            return imaplib.IMAP4(self.config.host, self.config.port)
+        except OSError as exc:
+            raise MailError("failed to connect to IMAP %s:%s: %s" % (self.config.host, self.config.port, exc)) from exc
+        finally:
+            socket.setdefaulttimeout(previous_timeout)
 
     def fetch_recent(self, limit: int = 10, include_seen: bool = False) -> List[MailMessage]:
         criteria = "ALL" if include_seen else "UNSEEN"
         with self._connect() as client:
+            LOGGER.info("logging in to IMAP as %s", self.config.username)
             client.login(self.config.username, self.config.password)
+            LOGGER.info("selecting mailbox %s", self.config.mailbox)
             status, _ = client.select(self.config.mailbox)
             if status != "OK":
                 raise MailError("failed to select mailbox %s" % self.config.mailbox)
 
+            LOGGER.info("searching mailbox with criteria=%s", criteria)
             status, data = client.uid("search", None, criteria)
             if status != "OK":
                 raise MailError("failed to search mailbox with %s" % criteria)
             uids = data[0].split()
             selected = uids[-limit:] if limit > 0 else uids
+            LOGGER.info("found %d candidate messages, selected %d", len(uids), len(selected))
             messages = []
             for uid_bytes in selected:
                 uid = uid_bytes.decode("ascii", errors="replace")
-                status, fetched = client.uid("fetch", uid, "(RFC822)")
+                LOGGER.info("fetching message uid=%s with BODY.PEEK[]", uid)
+                status, fetched = client.uid("fetch", uid, "(BODY.PEEK[])")
                 if status != "OK" or not fetched:
                     raise MailError("failed to fetch uid %s" % uid)
                 raw = self._raw_from_fetch(fetched)
-                messages.append(parse_email(raw, uid=uid))
+                message = parse_email(raw, uid=uid)
+                LOGGER.info("fetched uid=%s subject=%r sender=%r", uid, message.subject, message.sender)
+                messages.append(message)
             return messages
 
     @staticmethod

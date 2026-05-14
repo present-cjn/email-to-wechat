@@ -59,6 +59,7 @@ class ImapConfig:
     password: str
     mailbox: str = "INBOX"
     use_ssl: bool = True
+    timeout_seconds: int = 15
 
     def missing_fields(self) -> List[str]:
         missing = []
@@ -123,6 +124,7 @@ class AppConfig:
                 password=_get(values, "IMAP_PASSWORD"),
                 mailbox=_get(values, "IMAP_MAILBOX", "INBOX"),
                 use_ssl=_get_bool(values, "IMAP_SSL", True),
+                timeout_seconds=_get_int(values, "IMAP_TIMEOUT", 15),
             ),
             mail_rule=MailRuleConfig(
                 from_contains=_get(values, "MAIL_RULE_FROM", "tldr"),

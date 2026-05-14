@@ -15,6 +15,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="Fetch matching emails and create WeChat drafts.")
     run_parser.add_argument("--dry-run", action="store_true", help="Render locally without publishing.")
     run_parser.add_argument("--limit", type=int, default=10, help="Maximum messages to process.")
+    run_parser.add_argument(
+        "--max-drafts",
+        type=int,
+        default=None,
+        help="Maximum matching messages to render or publish. Real runs default to 1; dry runs default to unlimited.",
+    )
     run_parser.add_argument("--include-seen", action="store_true", help="Include already-seen IMAP messages.")
 
     sample_parser = subparsers.add_parser("render-sample", help="Render a local .eml file.")
@@ -54,11 +60,23 @@ def main(argv=None) -> int:
 
     pipeline = Pipeline(config)
     if args.command == "run":
-        results = pipeline.run(
-            dry_run=args.dry_run,
-            limit=args.limit,
-            include_seen=args.include_seen,
-        )
+        try:
+            max_drafts = args.max_drafts
+            if max_drafts is None and not args.dry_run:
+                max_drafts = 1
+            results = pipeline.run(
+                dry_run=args.dry_run,
+                limit=args.limit,
+                include_seen=args.include_seen,
+                max_drafts=max_drafts,
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).error("run failed: %s", exc)
+            print("error: %s" % exc, file=sys.stderr)
+            return 1
+        if not results:
+            print("no messages found")
+            return 0
         for result in results:
             print(result.summary())
         return 0

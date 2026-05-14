@@ -1,5 +1,5 @@
 import logging
-from typing import List
+from typing import List, Optional
 
 from .config import AppConfig
 from .mail import ImapMailbox, parse_email
@@ -31,32 +31,76 @@ class Pipeline:
         self.translator = OpenAICompatibleTranslator(config.openai)
         self.renderer = WeChatHTMLRenderer()
 
-    def run(self, dry_run: bool, limit: int, include_seen: bool = False) -> List[ProcessResult]:
+    def run(
+        self,
+        dry_run: bool,
+        limit: int,
+        include_seen: bool = False,
+        max_drafts: Optional[int] = None,
+    ) -> List[ProcessResult]:
+        LOGGER.info(
+            "starting pipeline dry_run=%s limit=%s include_seen=%s max_drafts=%s",
+            dry_run,
+            limit,
+            include_seen,
+            max_drafts,
+        )
         results = []
         messages = self.mailbox.fetch_recent(limit=limit, include_seen=include_seen)
+        LOGGER.info("mailbox returned %d messages", len(messages))
+        draft_candidates = 0
         for message in messages:
+            if self._is_new_match(message):
+                if max_drafts is not None and draft_candidates >= max_drafts:
+                    LOGGER.info(
+                        "skipping message id=%s: max_drafts=%s reached",
+                        message.stable_id(),
+                        max_drafts,
+                    )
+                    results.append(
+                        ProcessResult(message.stable_id(), message.subject, "skipped", "max drafts reached")
+                    )
+                    continue
+                draft_candidates += 1
             results.append(self.process_message(message, dry_run=dry_run))
+        LOGGER.info("pipeline finished with %d results", len(results))
         return results
+
+    def _is_new_match(self, message: MailMessage) -> bool:
+        message_id = message.stable_id()
+        return self.rule.matches(message) and not self.state.is_processed(message_id)
 
     def process_message(self, message: MailMessage, dry_run: bool) -> ProcessResult:
         message_id = message.stable_id()
+        LOGGER.info("processing message id=%s subject=%r sender=%r", message_id, message.subject, message.sender)
         if not self.rule.matches(message):
+            LOGGER.info("skipping message id=%s: rule did not match", message_id)
             return ProcessResult(message_id, message.subject, "skipped", "rule did not match")
         if self.state.is_processed(message_id):
+            LOGGER.info("skipping message id=%s: already processed", message_id)
             return ProcessResult(message_id, message.subject, "skipped", "already processed")
 
         try:
             parser = self.parsers.parser_for(message)
+            LOGGER.info("selected parser=%s for message id=%s", parser.name, message_id)
             article = parser.parse(message)
+            LOGGER.info("parsed article title=%r sections=%d", article.title, len(article.sections))
             try:
+                if self.config.openai.translation_enabled:
+                    LOGGER.info("translation enabled for message id=%s model=%s", message_id, self.config.openai.model)
+                else:
+                    LOGGER.info("translation disabled for message id=%s", message_id)
                 article = self.translator.translate(article)
             except TranslationError as exc:
                 LOGGER.warning("translation failed for %s: %s", message_id, exc)
             html = self.renderer.render(article)
+            LOGGER.info("rendered message id=%s html_chars=%d", message_id, len(html))
             if dry_run:
                 return ProcessResult(message_id, message.subject, "dry-run", "%d html chars" % len(html))
 
+            LOGGER.info("creating WeChat draft for message id=%s", message_id)
             draft = self.publisher.publish(article, html)
+            LOGGER.info("created WeChat draft for message id=%s media_id=%s", message_id, draft.media_id)
             self.state.mark_processed(
                 message_id,
                 message.subject,

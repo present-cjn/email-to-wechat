@@ -41,6 +41,12 @@ PYTHONPATH=src python3 -m email_to_wechat check-config
 PYTHONPATH=src python3 -m email_to_wechat run --limit 5
 ```
 
+真实运行默认最多创建 1 篇草稿，避免邮箱里有很多匹配邮件时批量创建。批量创建时显式指定：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
+```
+
 首次建议先用 `render-sample` 和 `run --dry-run` 验证排版与规则，再关闭 dry-run。
 
 ## 配置
