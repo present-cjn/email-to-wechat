@@ -4,7 +4,7 @@ import sys
 from datetime import datetime
 
 from .config import AppConfig, ConfigError
-from .date_window import single_day_window, yesterday_window
+from .date_window import publishing_window, single_day_window, yesterday_window
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +42,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--reprocess",
         action="store_true",
         help="Allow real publishing for already processed messages. Use with --max-drafts for controlled rebuilds.",
+    )
+
+    column_parser = subparsers.add_parser("run-column", help="Create one scheduled multi-source column draft.")
+    column_parser.add_argument("--dry-run", action="store_true", help="Render locally without publishing.")
+    column_parser.add_argument(
+        "--schedule",
+        choices=("mwf", "mf"),
+        default="mwf",
+        help="Publishing cadence. mwf means Monday/Wednesday/Friday; mf means Monday/Friday.",
+    )
+    column_parser.add_argument("--force", action="store_true", help="Run even when today is not a scheduled publish day.")
+    column_parser.add_argument("--from", dest="date_from", help="Override source window start date in YYYY-MM-DD format.")
+    column_parser.add_argument("--to", dest="date_to", help="Override exclusive source window end date in YYYY-MM-DD format.")
+    column_parser.add_argument("--issue", help="Override issue label. Defaults to the publish date.")
+    column_parser.add_argument("--limit-per-source", type=int, default=20, help="Maximum raw items to fetch from each source.")
+    column_parser.add_argument("--max-candidates", type=int, default=36, help="Maximum candidates passed to the model.")
+    column_parser.add_argument("--include-used", action="store_true", help="Allow URLs used in previous issues.")
+    column_parser.add_argument("--no-tldr", action="store_true", help="Do not include TLDR email fallback candidates.")
+    column_parser.add_argument("--mail-limit", type=int, default=20, help="Maximum TLDR fallback emails to inspect.")
+    column_parser.add_argument(
+        "--reprocess",
+        action="store_true",
+        help="Allow real publishing for an already published issue.",
     )
 
     sample_parser = subparsers.add_parser("render-sample", help="Render a local .eml file.")
@@ -122,6 +145,49 @@ def main(argv=None) -> int:
         if not results:
             print("no messages found")
             return 0
+        for result in results:
+            print(result.summary())
+        return 0
+
+    if args.command == "run-column":
+        try:
+            if args.reprocess and args.dry_run:
+                raise ConfigError("--reprocess is only for real publishing")
+            if bool(args.date_from) != bool(args.date_to):
+                raise ConfigError("--from and --to must be used together")
+            if args.date_from and args.date_to:
+                try:
+                    date_from = datetime.strptime(args.date_from, "%Y-%m-%d").date()
+                    date_to = datetime.strptime(args.date_to, "%Y-%m-%d").date()
+                except ValueError as exc:
+                    raise ConfigError("--from and --to must use YYYY-MM-DD") from exc
+                if date_from >= date_to:
+                    raise ConfigError("--from must be earlier than --to")
+                issue = args.issue or date_to.isoformat()
+            else:
+                window = publishing_window(args.schedule)
+                if not window.should_publish and not args.force:
+                    print("skipped %s - not a scheduled publish day for %s" % (window.issue, args.schedule))
+                    return 0
+                date_from = window.date_from
+                date_to = window.date_to
+                issue = args.issue or window.issue
+            results = pipeline.run_column(
+                dry_run=args.dry_run,
+                issue=issue,
+                date_from=date_from,
+                date_to=date_to,
+                limit_per_source=args.limit_per_source,
+                max_candidates=args.max_candidates,
+                include_used=args.include_used,
+                ignore_state=args.reprocess,
+                include_tldr=not args.no_tldr,
+                mail_limit=args.mail_limit,
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).error("run-column failed: %s", exc)
+            print("error: %s" % exc, file=sys.stderr)
+            return 1
         for result in results:
             print(result.summary())
         return 0

@@ -1,6 +1,6 @@
 # email-to-wechat
 
-把订阅邮件和科技资讯候选源转换成微信公众号草稿。当前默认模式是栏目化简报 **「AI、金钱与碳基生物」**：IMAP 拉取 TLDR 邮件，抽取候选科技动态，生成固定三栏中文公众号草稿。
+把订阅邮件和科技资讯候选源转换成微信公众号草稿。当前主线是栏目化简报 **「AI、金钱与碳基生物」**：按周一/三/五聚合 Hacker News、arXiv、GitHub 公开源，并用 TLDR 邮件作为补充，生成固定三栏中文公众号草稿。
 
 ## 当前 Git 说明
 
@@ -29,6 +29,7 @@ PYTHONPATH=src python3 -m email_to_wechat run --dry-run --limit 1
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --dry-run
+PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run
 PYTHONPATH=src python3 -m email_to_wechat run --dry-run --yesterday --limit 100 --max-drafts 1 --ignore-state
 PYTHONPATH=src python3 -m email_to_wechat render-sample samples/tldr.eml
 PYTHONPATH=src python3 -m email_to_wechat check-config
@@ -48,7 +49,31 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 5
 PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
 ```
 
-日常自动任务建议按本地时区读取昨天邮件，不依赖未读状态。默认 `column` 模式会生成 **「AI、金钱与碳基生物」**：
+新的栏目主线建议使用 `run-column`。默认 `--schedule mwf` 只在周一、周三、周五运行：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run
+```
+
+真实创建草稿：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf
+```
+
+周一会抓取上周五到周日，周三抓取周一到周二，周五抓取周三到周四。非发布日会直接跳过；测试时可以指定窗口：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run-column --from 2026-05-15 --to 2026-05-18 --issue 2026-05-18 --dry-run
+```
+
+如果某期已经创建过草稿，默认不会重复创建；确认要重建时使用：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run-column --from 2026-05-15 --to 2026-05-18 --issue 2026-05-18 --reprocess
+```
+
+旧邮件路径仍然保留。它按本地时区读取昨天邮件，不依赖未读状态。默认 `column` 模式会从单封 TLDR 邮件生成 **「AI、金钱与碳基生物」**：
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --yesterday --limit 100
@@ -99,11 +124,11 @@ OPENAI_API_KEY=你的key
 OPENAI_MODEL=你的模型
 ```
 
-正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。默认栏目模式会先把 TLDR 条目作为候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的三栏中文草稿。
+正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。`run-column` 会先把多来源条目统一成候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的三栏中文草稿。
 
 ## 扩展
 
-新增其他订阅源时，优先新增一个 parser，并在 parser registry 中注册；筛选规则和发布器不需要改动。
+新增公开信息源时，优先新增一个 source adapter，让它输出统一的 `SourceCandidate`；新增邮件订阅源时，优先新增 parser，并在 parser registry 中注册。
 
 ## 开发验证
 
@@ -119,5 +144,6 @@ PYTHONPATH=src python3 -m compileall -q src tests
 - `parser.py` / `cleaner.py`：订阅源解析和清洗。
 - `translator.py`：OpenAI 兼容翻译。
 - `renderer.py`：微信公众号 HTML 排版。
+- `sources.py` / `aggregator.py`：公开信息源抓取、去重、打分和筛选。
 - `wechat.py`：微信公众号草稿箱接口。
 - `pipeline.py`：端到端编排。

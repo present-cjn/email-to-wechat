@@ -2,14 +2,16 @@ import logging
 from datetime import date
 from typing import List, Optional
 
+from .aggregator import CandidateAggregator, normalize_url
 from .briefing import BriefingGenerator, BriefingHTMLRenderer
 from .column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
 from .config import AppConfig
 from .mail import ImapMailbox, parse_email
-from .models import MailMessage, ProcessResult
+from .models import MailMessage, ProcessResult, SourceCandidate
 from .parser import ParserRegistry
 from .renderer import WeChatHTMLRenderer
 from .rules import MailRule
+from .sources import MultiSourceFetcher
 from .state import StateStore
 from .translator import OpenAICompatibleTranslator, TranslationError
 from .wechat import WeChatDraftPublisher
@@ -24,11 +26,13 @@ class Pipeline:
         mailbox: ImapMailbox = None,
         state: StateStore = None,
         publisher: WeChatDraftPublisher = None,
+        source_fetcher: MultiSourceFetcher = None,
     ) -> None:
         self.config = config
         self.mailbox = mailbox or ImapMailbox(config.imap)
         self.state = state or StateStore(config.state_db)
         self.publisher = publisher or WeChatDraftPublisher(config.wechat)
+        self.source_fetcher = source_fetcher or MultiSourceFetcher()
         self.rule = MailRule.from_config(config.mail_rule)
         self.parsers = ParserRegistry()
         self.translator = OpenAICompatibleTranslator(config.openai)
@@ -37,6 +41,112 @@ class Pipeline:
         self.briefing_renderer = BriefingHTMLRenderer()
         self.column_generator = ColumnDigestGenerator(config.openai)
         self.column_renderer = ColumnDigestHTMLRenderer()
+
+    def run_column(
+        self,
+        dry_run: bool,
+        issue: str,
+        date_from: date,
+        date_to: date,
+        limit_per_source: int = 20,
+        max_candidates: int = 36,
+        include_used: bool = False,
+        ignore_state: bool = False,
+        include_tldr: bool = True,
+        mail_limit: int = 20,
+    ) -> List[ProcessResult]:
+        issue_key = "column:%s" % issue
+        LOGGER.info(
+            "starting column run dry_run=%s issue=%s date_from=%s date_to=%s limit_per_source=%s max_candidates=%s include_used=%s ignore_state=%s include_tldr=%s",
+            dry_run,
+            issue,
+            date_from,
+            date_to,
+            limit_per_source,
+            max_candidates,
+            include_used,
+            ignore_state,
+            include_tldr,
+        )
+        if not ignore_state and self.state.is_issue_published(issue_key):
+            LOGGER.info("skipping issue=%s: already published", issue)
+            return [ProcessResult(issue_key, "AI、金钱与碳基生物｜%s" % issue, "skipped", "already published")]
+
+        try:
+            candidates = self.source_fetcher.fetch(date_from=date_from, date_to=date_to, limit_per_source=limit_per_source)
+            if include_tldr:
+                candidates.extend(self._fetch_tldr_candidates(date_from, date_to, mail_limit))
+            selected = CandidateAggregator(is_used_url=self.state.is_used_url).aggregate(
+                candidates,
+                date_from=date_from,
+                date_to=date_to,
+                max_candidates=max_candidates,
+                include_used=include_used or ignore_state,
+            )
+            if not selected:
+                LOGGER.info("skipping issue=%s: no usable source candidates", issue)
+                return [ProcessResult(issue_key, "AI、金钱与碳基生物｜%s" % issue, "skipped", "no usable source candidates")]
+
+            digest = self.column_generator.generate_from_sources(selected, issue, date_from, date_to)
+            html = self.column_renderer.render(digest)
+            LOGGER.info(
+                "generated scheduled column issue=%s title=%r sections=%d html_chars=%d",
+                issue,
+                digest.title,
+                len(digest.sections),
+                len(html),
+            )
+            if dry_run:
+                return [ProcessResult(issue_key, digest.title, "dry-run", "%d html chars" % len(html))]
+
+            LOGGER.info("creating WeChat draft for issue=%s", issue)
+            draft = self.publisher.publish(digest.to_article(), html)
+            used_urls = [normalize_url(candidate.url) for candidate in selected]
+            self.state.mark_issue(
+                issue_key,
+                digest.title,
+                date_from.isoformat(),
+                date_to.isoformat(),
+                status="published",
+                draft_media_id=draft.media_id,
+            )
+            self.state.mark_used_urls(issue_key, used_urls)
+            LOGGER.info("created WeChat draft for issue=%s media_id=%s used_urls=%d", issue, draft.media_id, len(used_urls))
+            return [ProcessResult(issue_key, digest.title, "created", draft.media_id)]
+        except Exception as exc:
+            LOGGER.exception("failed to run column issue=%s", issue)
+            self.state.mark_issue(
+                issue_key,
+                "AI、金钱与碳基生物｜%s" % issue,
+                date_from.isoformat(),
+                date_to.isoformat(),
+                status="error",
+                error=str(exc),
+            )
+            return [ProcessResult(issue_key, "AI、金钱与碳基生物｜%s" % issue, "error", str(exc))]
+
+    def _fetch_tldr_candidates(self, date_from: date, date_to: date, limit: int) -> List[SourceCandidate]:
+        messages = self.mailbox.fetch_recent(limit=limit, include_seen=True, date_from=date_from, date_to=date_to)
+        candidates = []
+        for message in messages:
+            if not self.rule.matches(message):
+                continue
+            parser = self.parsers.parser_for(message)
+            article = parser.parse(message)
+            for section in article.sections:
+                for item in section.items:
+                    candidates.append(
+                        SourceCandidate(
+                            source="tldr",
+                            title=item.title,
+                            summary=item.summary,
+                            url=item.links[0] if item.links else "",
+                            published_at=article.date,
+                            score=5.0,
+                        )
+                    )
+        LOGGER.info("extracted %d TLDR fallback candidates", len(candidates))
+        return candidates
 
     def run(
         self,

@@ -4,13 +4,13 @@ import re
 import socket
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, time
 from html import escape
 from typing import Any, Dict, List
 
 from .briefing import NOISE_PATTERN, _dedupe_links, _strip_json_fence
 from .config import OpenAIConfig
-from .models import Article, ArticleItem, ColumnDigest, ColumnItem, ColumnSection
+from .models import Article, ArticleItem, ColumnDigest, ColumnItem, ColumnSection, SourceCandidate
 from .translator import TranslationError
 
 LOGGER = logging.getLogger(__name__)
@@ -48,6 +48,40 @@ class ColumnDigestGenerator:
                 LOGGER.warning("column digest generation failed: %s; using deterministic fallback", exc)
         return self._fallback_digest(article, candidates)
 
+    def generate_from_sources(
+        self,
+        candidates: List[SourceCandidate],
+        issue: str,
+        date_from: date,
+        date_to: date,
+    ) -> ColumnDigest:
+        article = Article(
+            title="AI、金钱与碳基生物｜%s" % issue,
+            source="multi-source",
+            date=datetime.combine(date_to, time()) if date_to else None,
+            digest="",
+            sections=[],
+            original_message_id="issue:%s" % issue,
+            metadata={
+                "date_from": date_from.isoformat() if date_from else "",
+                "date_to": date_to.isoformat() if date_to else "",
+            },
+        )
+        payload_candidates = self._source_candidate_items(candidates)
+        LOGGER.info(
+            "column source candidates selected=%d ai=%d money=%d other=%d",
+            len(payload_candidates),
+            sum(1 for item in payload_candidates if item["bucket"] == "ai"),
+            sum(1 for item in payload_candidates if item["bucket"] == "money"),
+            sum(1 for item in payload_candidates if item["bucket"] == "other"),
+        )
+        if self.config.translation_enabled and self.config.api_key and payload_candidates:
+            try:
+                return self._generate_with_model(article, payload_candidates)
+            except TranslationError as exc:
+                LOGGER.warning("column digest generation failed: %s; using deterministic fallback", exc)
+        return self._fallback_digest(article, payload_candidates)
+
     def _candidate_items(self, article: Article) -> List[Dict[str, Any]]:
         candidates = []
         for section in article.sections:
@@ -65,6 +99,24 @@ class ColumnDigestGenerator:
                     }
                 )
         return candidates
+
+    @staticmethod
+    def _source_candidate_items(candidates: List[SourceCandidate]) -> List[Dict[str, Any]]:
+        items = []
+        for candidate in candidates:
+            items.append(
+                {
+                    "bucket": candidate.category_hint or "other",
+                    "category": candidate.source,
+                    "title": candidate.title,
+                    "summary": candidate.summary,
+                    "links": [candidate.url] if candidate.url else [],
+                    "source": candidate.source,
+                    "score": candidate.score,
+                    "published_at": candidate.published_at.isoformat() if candidate.published_at else "",
+                }
+            )
+        return items
 
     @staticmethod
     def _is_useful_item(item: ArticleItem) -> bool:

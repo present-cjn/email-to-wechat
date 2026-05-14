@@ -1,11 +1,12 @@
 import json
 import tempfile
 import unittest
+from datetime import date, datetime
 from unittest.mock import Mock, patch
 
 from email_to_wechat.column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
 from email_to_wechat.config import OpenAIConfig
-from email_to_wechat.models import Article, ArticleItem, ArticleSection, ColumnDigest, ColumnItem, ColumnSection, MailMessage
+from email_to_wechat.models import Article, ArticleItem, ArticleSection, ColumnDigest, ColumnItem, ColumnSection, MailMessage, SourceCandidate
 from email_to_wechat.pipeline import Pipeline
 from email_to_wechat.state import StateStore
 from tests.test_wechat_pipeline import FakeMailbox, FakePublisher, test_config
@@ -148,6 +149,38 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertIn("💰 二、金钱", html)
         self.assertIn("🧬 三、碳基生物观察", html)
 
+    def test_generate_from_sources_uses_issue_and_source_links(self):
+        config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
+        digest = ColumnDigestGenerator(config).generate_from_sources(
+            [
+                SourceCandidate(
+                    "hackernews",
+                    "OpenAI ships agent runtime",
+                    "AI agents get easier to deploy.",
+                    "https://example.com/ai",
+                    datetime(2026, 5, 18),
+                    100,
+                    "ai",
+                ),
+                SourceCandidate(
+                    "github",
+                    "Bitcoin wallet startup raises funding",
+                    "Crypto infrastructure funding returns.",
+                    "https://example.com/money",
+                    datetime(2026, 5, 18),
+                    50,
+                    "money",
+                ),
+            ],
+            issue="2026-05-18",
+            date_from=date(2026, 5, 15),
+            date_to=date(2026, 5, 18),
+        )
+
+        self.assertEqual(digest.issue, "2026-05-18")
+        self.assertEqual(digest.source, "multi-source")
+        self.assertEqual(digest.sections[0].items[0].source_links, ["https://example.com/ai"])
+
     def test_pipeline_column_mode_publishes_column_digest(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = test_config(temp_dir + "/state.sqlite")
@@ -171,6 +204,53 @@ class ColumnDigestTests(unittest.TestCase):
 
         self.assertEqual(results[0].status, "created")
         self.assertIn("AI、金钱与碳基生物", publisher.published[0][0].title)
+
+    def test_pipeline_run_column_publishes_single_multi_source_issue(self):
+        class FakeSourceFetcher:
+            def fetch(self, date_from, date_to, limit_per_source):
+                return [
+                    SourceCandidate(
+                        "hackernews",
+                        "OpenAI model launch",
+                        "AI model improves coding.",
+                        "https://example.com/ai",
+                        datetime(2026, 5, 17),
+                        100,
+                    )
+                ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            state = StateStore(config.state_db)
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([]),
+                state=state,
+                publisher=publisher,
+                source_fetcher=FakeSourceFetcher(),
+            )
+
+            first = pipeline.run_column(
+                dry_run=False,
+                issue="2026-05-18",
+                date_from=date(2026, 5, 15),
+                date_to=date(2026, 5, 18),
+                include_tldr=False,
+            )
+            second = pipeline.run_column(
+                dry_run=False,
+                issue="2026-05-18",
+                date_from=date(2026, 5, 15),
+                date_to=date(2026, 5, 18),
+                include_tldr=False,
+            )
+            used_url_recorded = state.is_used_url("https://example.com/ai")
+
+        self.assertEqual(first[0].status, "created")
+        self.assertEqual(second[0].status, "skipped")
+        self.assertEqual(len(publisher.published), 1)
+        self.assertTrue(used_url_recorded)
 
 
 if __name__ == "__main__":
