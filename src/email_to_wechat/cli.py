@@ -15,6 +15,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("check-config", help="Validate configuration that can be checked locally.")
 
     run_parser = subparsers.add_parser("run", help="Fetch matching emails and create WeChat drafts.")
+    run_parser.add_argument(
+        "--mode",
+        choices=("briefing", "article"),
+        default="briefing",
+        help="Draft generation mode. briefing creates a Chinese tech briefing; article preserves the older newsletter flow.",
+    )
     run_parser.add_argument("--dry-run", action="store_true", help="Render locally without publishing.")
     run_parser.add_argument("--limit", type=int, default=10, help="Maximum messages to process.")
     run_parser.add_argument(
@@ -39,6 +45,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sample_parser = subparsers.add_parser("render-sample", help="Render a local .eml file.")
+    sample_parser.add_argument(
+        "--mode",
+        choices=("briefing", "article"),
+        default="briefing",
+        help="Rendering mode for the sample.",
+    )
     sample_parser.add_argument("path", help="Path to an .eml file.")
 
     return parser
@@ -101,6 +113,7 @@ def main(argv=None) -> int:
                 date_from=date_from,
                 date_to=date_to,
                 ignore_state=args.ignore_state or args.reprocess,
+                mode=args.mode,
             )
         except Exception as exc:
             logging.getLogger(__name__).error("run failed: %s", exc)
@@ -114,7 +127,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "render-sample":
-        html = pipeline.render_sample(args.path)
+        html = pipeline.render_sample(args.path, mode=args.mode)
         print(html)
         return 0
 

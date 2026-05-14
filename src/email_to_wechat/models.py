@@ -43,6 +43,37 @@ class Article:
     metadata: Dict[str, str] = field(default_factory=dict)
 
 
+@dataclass
+class BriefingItem:
+    title: str
+    summary: str
+    significance: str
+    category: str
+    source_links: List[str] = field(default_factory=list)
+
+
+@dataclass
+class Briefing:
+    title: str
+    date: Optional[datetime]
+    overview: str
+    items: List[BriefingItem]
+    source: str
+    original_message_id: str
+    metadata: Dict[str, str] = field(default_factory=dict)
+
+    def to_article(self) -> Article:
+        return Article(
+            title=self.title,
+            source=self.source,
+            date=self.date,
+            digest=self.overview,
+            sections=[],
+            original_message_id=self.original_message_id,
+            metadata=dict(self.metadata, briefing="true"),
+        )
+
+
 @dataclass(frozen=True)
 class ProcessResult:
     message_id: str

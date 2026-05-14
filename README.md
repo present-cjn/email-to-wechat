@@ -48,7 +48,7 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 5
 PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
 ```
 
-日常自动任务建议按本地时区读取昨天邮件，不依赖未读状态：
+日常自动任务建议按本地时区读取昨天邮件，不依赖未读状态。默认 `briefing` 模式会生成中文科技简报，而不是逐条翻译邮件：
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --yesterday --limit 100
@@ -64,6 +64,12 @@ PYTHONPATH=src python3 -m email_to_wechat run --dry-run --yesterday --limit 100 
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run --yesterday --limit 100 --max-drafts 1 --reprocess
+```
+
+如果需要回退到旧的“翻译 newsletter”路径，显式使用：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat run --mode article --yesterday --limit 100
 ```
 
 首次建议先用 `render-sample` 和 `run --dry-run` 验证排版与规则，再关闭 dry-run。
@@ -87,7 +93,7 @@ OPENAI_API_KEY=你的key
 OPENAI_MODEL=你的模型
 ```
 
-正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。处理顺序是：先把邮件清洗成结构化栏目和条目，再翻译文字字段，最后渲染为公众号草稿 HTML。
+正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。默认简报模式会先把 TLDR 条目作为候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的中文科技简报。
 
 ## 扩展
 

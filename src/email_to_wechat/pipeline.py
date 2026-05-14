@@ -2,6 +2,7 @@ import logging
 from datetime import date
 from typing import List, Optional
 
+from .briefing import BriefingGenerator, BriefingHTMLRenderer
 from .config import AppConfig
 from .mail import ImapMailbox, parse_email
 from .models import MailMessage, ProcessResult
@@ -31,6 +32,8 @@ class Pipeline:
         self.parsers = ParserRegistry()
         self.translator = OpenAICompatibleTranslator(config.openai)
         self.renderer = WeChatHTMLRenderer()
+        self.briefing_generator = BriefingGenerator(config.openai)
+        self.briefing_renderer = BriefingHTMLRenderer()
 
     def run(
         self,
@@ -41,9 +44,10 @@ class Pipeline:
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
         ignore_state: bool = False,
+        mode: str = "article",
     ) -> List[ProcessResult]:
         LOGGER.info(
-            "starting pipeline dry_run=%s limit=%s include_seen=%s max_drafts=%s date_from=%s date_to=%s ignore_state=%s",
+            "starting pipeline dry_run=%s limit=%s include_seen=%s max_drafts=%s date_from=%s date_to=%s ignore_state=%s mode=%s",
             dry_run,
             limit,
             include_seen,
@@ -51,6 +55,7 @@ class Pipeline:
             date_from,
             date_to,
             ignore_state,
+            mode,
         )
         results = []
         messages = self.mailbox.fetch_recent(
@@ -74,7 +79,7 @@ class Pipeline:
                     )
                     continue
                 draft_candidates += 1
-            results.append(self.process_message(message, dry_run=dry_run, ignore_state=ignore_state))
+            results.append(self.process_message(message, dry_run=dry_run, ignore_state=ignore_state, mode=mode))
         LOGGER.info("pipeline finished with %d results", len(results))
         return results
 
@@ -82,7 +87,13 @@ class Pipeline:
         message_id = message.stable_id()
         return self.rule.matches(message) and (ignore_state or not self.state.is_processed(message_id))
 
-    def process_message(self, message: MailMessage, dry_run: bool, ignore_state: bool = False) -> ProcessResult:
+    def process_message(
+        self,
+        message: MailMessage,
+        dry_run: bool,
+        ignore_state: bool = False,
+        mode: str = "article",
+    ) -> ProcessResult:
         message_id = message.stable_id()
         LOGGER.info("processing message id=%s subject=%r sender=%r", message_id, message.subject, message.sender)
         if not self.rule.matches(message):
@@ -97,21 +108,37 @@ class Pipeline:
             LOGGER.info("selected parser=%s for message id=%s", parser.name, message_id)
             article = parser.parse(message)
             LOGGER.info("parsed article title=%r sections=%d", article.title, len(article.sections))
-            try:
-                if self.config.openai.translation_enabled:
-                    LOGGER.info("translation enabled for message id=%s model=%s", message_id, self.config.openai.model)
-                else:
-                    LOGGER.info("translation disabled for message id=%s", message_id)
-                article = self.translator.translate(article)
-            except TranslationError as exc:
-                LOGGER.warning("translation failed for %s: %s", message_id, exc)
-            html = self.renderer.render(article)
+            if mode == "briefing":
+                briefing = self.briefing_generator.generate(article)
+                html = self.briefing_renderer.render(briefing)
+                article_for_publish = briefing.to_article()
+                LOGGER.info(
+                    "generated briefing title=%r items=%d html_chars=%d",
+                    briefing.title,
+                    len(briefing.items),
+                    len(html),
+                )
+            else:
+                try:
+                    if self.config.openai.translation_enabled:
+                        LOGGER.info(
+                            "translation enabled for message id=%s model=%s",
+                            message_id,
+                            self.config.openai.model,
+                        )
+                    else:
+                        LOGGER.info("translation disabled for message id=%s", message_id)
+                    article = self.translator.translate(article)
+                except TranslationError as exc:
+                    LOGGER.warning("translation failed for %s: %s", message_id, exc)
+                html = self.renderer.render(article)
+                article_for_publish = article
             LOGGER.info("rendered message id=%s html_chars=%d", message_id, len(html))
             if dry_run:
                 return ProcessResult(message_id, message.subject, "dry-run", "%d html chars" % len(html))
 
             LOGGER.info("creating WeChat draft for message id=%s", message_id)
-            draft = self.publisher.publish(article, html)
+            draft = self.publisher.publish(article_for_publish, html)
             LOGGER.info("created WeChat draft for message id=%s media_id=%s", message_id, draft.media_id)
             self.state.mark_processed(
                 message_id,
@@ -125,11 +152,14 @@ class Pipeline:
             self.state.mark_processed(message_id, message.subject, status="error", error=str(exc))
             return ProcessResult(message_id, message.subject, "error", str(exc))
 
-    def render_sample(self, path: str) -> str:
+    def render_sample(self, path: str, mode: str = "article") -> str:
         with open(path, "rb") as handle:
             message = parse_email(handle.read(), uid=path)
         parser = self.parsers.parser_for(message)
         article = parser.parse(message)
+        if mode == "briefing":
+            briefing = self.briefing_generator.generate(article)
+            return self.briefing_renderer.render(briefing)
         try:
             article = self.translator.translate(article)
         except TranslationError as exc:
