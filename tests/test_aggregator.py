@@ -52,6 +52,18 @@ class CandidateAggregatorTests(unittest.TestCase):
         self.assertEqual([item.title for item in result], ["Huge generic repo", "NASDAQ snapshot", "What is yield curve", "Second AI repo"])
         self.assertEqual(result[0].selection_reason.startswith("selected for ai"), True)
 
+    def test_filters_used_stable_keys_but_keeps_market_snapshots(self):
+        candidates = [
+            SourceCandidate("knowledge_cards", "Yield curve", "macro", "", datetime(2026, 5, 12), 8, "money", metadata={"stable_key": "knowledge:yield_curve"}, section_hint="money", evergreen=True, content_type="knowledge"),
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 12), 30, "money", section_hint="money", content_type="market_snapshot"),
+        ]
+
+        aggregator = CandidateAggregator(is_used_key=lambda key, cooldown_days=None: key == "knowledge:yield_curve")
+        result = aggregator.aggregate(candidates)
+
+        self.assertEqual([item.title for item in result], ["NASDAQ snapshot"])
+        self.assertEqual(aggregator.last_dedupe_report[0]["reason"], "used_key")
+
 
 if __name__ == "__main__":
     unittest.main()

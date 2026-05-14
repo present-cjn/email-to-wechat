@@ -12,9 +12,18 @@ LOGGER = logging.getLogger(__name__)
 
 
 class CandidateAggregator:
-    def __init__(self, is_used_url: Optional[Callable[[str], bool]] = None, section_quotas: Optional[Dict[str, int]] = None) -> None:
+    def __init__(
+        self,
+        is_used_url: Optional[Callable[[str], bool]] = None,
+        is_used_key: Optional[Callable[[str, Optional[int]], bool]] = None,
+        section_quotas: Optional[Dict[str, int]] = None,
+        knowledge_cooldown_days: int = 30,
+    ) -> None:
         self.is_used_url = is_used_url or (lambda url: False)
+        self.is_used_key = is_used_key or (lambda stable_key, cooldown_days=None: False)
         self.section_quotas = section_quotas or {"ai": 8, "money": 8, "other": 4}
+        self.knowledge_cooldown_days = knowledge_cooldown_days
+        self.last_dedupe_report = []
 
     def aggregate(
         self,
@@ -27,22 +36,39 @@ class CandidateAggregator:
         filtered = []
         seen_urls = set()
         seen_titles = set()
+        seen_keys = set()
+        self.last_dedupe_report = []
         total = 0
         for candidate in candidates:
             total += 1
             if not self._in_window(candidate, date_from, date_to):
+                self._report(candidate, "outside_window")
                 continue
             if not self._is_useful(candidate):
+                self._report(candidate, "noise_or_empty")
                 continue
             normalized_url = normalize_url(candidate.url)
-            if normalized_url:
+            stable_key = self._stable_key(candidate, normalized_url)
+            if candidate.content_type != "market_snapshot" and normalized_url:
                 if normalized_url in seen_urls:
+                    self._report(candidate, "duplicate_url_in_run", normalized_url)
                     continue
                 if not include_used and self.is_used_url(normalized_url):
+                    self._report(candidate, "used_url", normalized_url)
                     continue
                 seen_urls.add(normalized_url)
+            if candidate.content_type != "market_snapshot" and stable_key:
+                cooldown_days = self.knowledge_cooldown_days if candidate.evergreen or candidate.content_type == "knowledge" else None
+                if stable_key in seen_keys:
+                    self._report(candidate, "duplicate_key_in_run", stable_key)
+                    continue
+                if not include_used and self.is_used_key(stable_key, cooldown_days):
+                    self._report(candidate, "used_key", stable_key)
+                    continue
+                seen_keys.add(stable_key)
             title_key = normalize_title(candidate.title)
-            if title_key and title_key in seen_titles:
+            if candidate.content_type != "market_snapshot" and title_key and title_key in seen_titles:
+                self._report(candidate, "duplicate_title_in_run", title_key)
                 continue
             seen_titles.add(title_key)
             filtered.append(self._with_bucket(candidate))
@@ -59,6 +85,18 @@ class CandidateAggregator:
         )
         return selected
 
+    def _report(self, candidate: SourceCandidate, reason: str, key: str = "") -> None:
+        self.last_dedupe_report.append(
+            {
+                "source": candidate.source,
+                "title": candidate.title,
+                "url": candidate.url,
+                "stable_key": key or candidate.stable_key(),
+                "content_type": candidate.content_type,
+                "reason": reason,
+            }
+        )
+
     def _select_by_section(self, candidates: List[SourceCandidate], max_candidates: int) -> List[SourceCandidate]:
         groups: Dict[str, List[SourceCandidate]] = {"ai": [], "money": [], "other": []}
         for candidate in candidates:
@@ -70,7 +108,14 @@ class CandidateAggregator:
         seen = set()
         for section in ("ai", "money", "other"):
             quota = self.section_quotas.get(section, 0)
-            for candidate in groups.get(section, [])[:quota]:
+            section_candidates = groups.get(section, [])
+            if section == "money":
+                primary = [candidate for candidate in section_candidates if candidate.content_type != "market_snapshot"]
+                market_context = [candidate for candidate in section_candidates if candidate.content_type == "market_snapshot"]
+                section_candidates = primary[:quota] + market_context[:4]
+            else:
+                section_candidates = section_candidates[:quota]
+            for candidate in section_candidates:
                 selected.append(self._with_selection_reason(candidate, section))
                 seen.add(candidate.stable_key())
                 if len(selected) >= max_candidates:
@@ -140,6 +185,14 @@ class CandidateAggregator:
         )
 
     @staticmethod
+    def _stable_key(candidate: SourceCandidate, normalized_url: str) -> str:
+        if candidate.metadata.get("stable_key"):
+            return candidate.metadata["stable_key"]
+        if normalized_url:
+            return normalized_url
+        return "%s:%s" % (candidate.source, normalize_title(candidate.title))
+
+    @staticmethod
     def _rank_key(candidate: SourceCandidate):
         bucket_bonus = {"ai": 3.0, "money": 2.0, "other": 0.0}.get(candidate.category_hint, 0.0)
         source_bonus = {"hackernews": 2.0, "arxiv": 1.5, "github": 1.0, "tldr": 0.3}.get(
@@ -189,6 +242,7 @@ def candidates_to_model_payload(candidates: List[SourceCandidate]) -> List[Dict[
                 "topic_tags": candidate.topic_tags,
                 "evergreen": candidate.evergreen,
                 "selection_reason": candidate.selection_reason,
+                "content_type": candidate.content_type,
             }
         )
     return payload
@@ -210,6 +264,7 @@ def _copy_candidate(candidate: SourceCandidate, **updates) -> SourceCandidate:
         "evergreen": candidate.evergreen,
         "source_quality": candidate.source_quality,
         "selection_reason": candidate.selection_reason,
+        "content_type": candidate.content_type,
     }
     values.update(updates)
     return SourceCandidate(**values)

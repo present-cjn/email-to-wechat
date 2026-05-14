@@ -33,24 +33,28 @@ AI_KEYWORDS = (
 
 KNOWLEDGE_CARDS = (
     {
+        "key": "money:nasdaq-risk-temperature",
         "section": "money",
         "title": "纳指为什么常被当成科技风险偏好的温度计？",
         "summary": "纳斯达克指数权重集中在大型科技和成长股，利率预期、AI 资本开支、企业盈利和风险偏好都会影响它。观察纳指不是为了猜短线，而是理解市场愿意为未来增长付多少钱。",
         "tags": ["market", "nasdaq", "valuation"],
     },
     {
+        "key": "money:gold-portfolio-role",
         "section": "money",
         "title": "黄金在资产配置里通常代表什么？",
         "summary": "黄金不产生现金流，但常被视为实际利率、美元信用、地缘风险和避险需求的综合镜子。它适合放在宏观语境里看，而不是只看一天涨跌。",
         "tags": ["gold", "macro", "risk"],
     },
     {
+        "key": "money:yield-curve",
         "section": "money",
         "title": "什么是收益率曲线？",
         "summary": "收益率曲线描述不同期限国债利率。短端更受央行政策影响，长端更反映增长和通胀预期；倒挂常被用来观察经济放缓风险。",
         "tags": ["rates", "macro", "economics"],
     },
     {
+        "key": "ai:agent-hard-parts",
         "section": "ai",
         "title": "AI Agent 的核心难点不只是会调用工具",
         "summary": "Agent 真正困难的是目标拆解、状态管理、错误恢复、权限边界和成本控制。能跑 demo 不等于能在企业流程里稳定创造价值。",
@@ -283,6 +287,7 @@ class MarketSnapshotSource(BaseSource):
             metadata={"symbol": symbol, "close": close, "open": open_value},
             topic_tags=["market", label],
             source_quality=1.0,
+            content_type="market_snapshot",
         )
 
     def _fetch_coingecko(self) -> List[SourceCandidate]:
@@ -317,6 +322,7 @@ class MarketSnapshotSource(BaseSource):
                     metadata={"coin_id": coin_id, "price_usd": str(price), "change_24h": str(change)},
                     topic_tags=["crypto", "web3", "market"],
                     source_quality=1.0,
+                    content_type="market_snapshot",
                 )
             )
         return candidates
@@ -342,6 +348,8 @@ class KnowledgeCardSource(BaseSource):
                     topic_tags=card["tags"],
                     evergreen=True,
                     source_quality=0.8,
+                    metadata={"stable_key": "knowledge:%s" % card["key"]},
+                    content_type="knowledge",
                 )
             )
         return candidates
@@ -388,6 +396,7 @@ class RSSSource(BaseSource):
                     section_hint=self.section_hint,
                     topic_tags=self.topic_tags,
                     source_quality=1.2,
+                    content_type="news",
                 )
             )
             if len(candidates) >= limit:

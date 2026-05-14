@@ -36,6 +36,15 @@ class ScheduleStateTests(unittest.TestCase):
             self.assertTrue(state.is_used_url("https://example.com/a"))
             self.assertFalse(state.is_used_url("https://example.com/b"))
 
+    def test_used_source_key_state_supports_cooldown(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state = StateStore(temp_dir + "/state.sqlite")
+            state.mark_used_keys("2026-05-18", ["knowledge:yield_curve"])
+
+            self.assertTrue(state.is_used_key("knowledge:yield_curve"))
+            self.assertTrue(state.is_used_key("knowledge:yield_curve", cooldown_days=30))
+            self.assertFalse(state.is_used_key("knowledge:other", cooldown_days=30))
+
 
 if __name__ == "__main__":
     unittest.main()

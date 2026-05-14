@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 
@@ -47,6 +47,15 @@ class StateStore:
                 """
                 CREATE TABLE IF NOT EXISTS used_source_urls (
                     normalized_url TEXT PRIMARY KEY,
+                    issue_key TEXT NOT NULL,
+                    used_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS used_source_keys (
+                    stable_key TEXT PRIMARY KEY,
                     issue_key TEXT NOT NULL,
                     used_at TEXT NOT NULL
                 )
@@ -157,6 +166,41 @@ class StateStore:
                 """
                 INSERT OR IGNORE INTO used_source_urls (normalized_url, issue_key, used_at)
                 VALUES (?, ?, ?)
+                """,
+                rows,
+            )
+
+    def is_used_key(self, stable_key: str, cooldown_days: int = None) -> bool:
+        if not stable_key:
+            return False
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT used_at FROM used_source_keys WHERE stable_key = ?",
+                (stable_key,),
+            ).fetchone()
+        if row is None:
+            return False
+        if cooldown_days is None:
+            return True
+        try:
+            used_at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            return True
+        return datetime.utcnow() - used_at < timedelta(days=cooldown_days)
+
+    def mark_used_keys(self, issue_key: str, stable_keys) -> None:
+        now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        rows = [(key, issue_key, now) for key in stable_keys if key]
+        if not rows:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO used_source_keys (stable_key, issue_key, used_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(stable_key) DO UPDATE SET
+                    issue_key = excluded.issue_key,
+                    used_at = excluded.used_at
                 """,
                 rows,
             )

@@ -20,6 +20,7 @@ class RunArtifactWriter:
         selected_candidates: Iterable[SourceCandidate],
         digest: ColumnDigest,
         html: str,
+        dedupe_report: Iterable[Dict[str, Any]] = None,
         model_payload: Optional[Dict[str, Any]] = None,
         model_response_raw: str = "",
         model_response_json: Optional[Dict[str, Any]] = None,
@@ -58,6 +59,7 @@ class RunArtifactWriter:
             if item.section_hint == "money" and ("market" in item.topic_tags or item.source in {"money_market", "coingecko"})
         ]
         knowledge_items = [item for item in raw_list if item.evergreen or item.source == "knowledge_cards"]
+        dedupe_list = list(dedupe_report or [])
         self._write_json(
             run_dir,
             "market_snapshot.json",
@@ -78,6 +80,17 @@ class RunArtifactWriter:
                 "date_to": date_to,
                 "count": len(knowledge_items),
                 "items": knowledge_items,
+            },
+        )
+        self._write_json(
+            run_dir,
+            "dedupe_report.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": len(dedupe_list),
+                "items": dedupe_list,
             },
         )
         if model_payload is not None:

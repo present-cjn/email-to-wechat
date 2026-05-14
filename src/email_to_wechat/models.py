@@ -131,8 +131,11 @@ class SourceCandidate:
     evergreen: bool = False
     source_quality: float = 1.0
     selection_reason: str = ""
+    content_type: str = "news"
 
     def stable_key(self) -> str:
+        if self.metadata.get("stable_key"):
+            return self.metadata["stable_key"]
         return self.url or "%s:%s" % (self.source, self.title)
 
 

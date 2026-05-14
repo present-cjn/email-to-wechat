@@ -143,6 +143,7 @@ class ColumnDigestGenerator:
                     "topic_tags": candidate.topic_tags,
                     "evergreen": candidate.evergreen,
                     "selection_reason": candidate.selection_reason,
+                    "content_type": candidate.content_type,
                 }
             )
         return items
@@ -215,10 +216,13 @@ class ColumnDigestGenerator:
             "source_title": article.title,
             "source_date": article.date.isoformat() if article.date else "",
             "candidates": candidates[:36],
+            "market_context": [item for item in candidates if item.get("content_type") == "market_snapshot"][:12],
+            "knowledge_context": [item for item in candidates if item.get("content_type") == "knowledge"][:6],
+            "news_candidates": [item for item in candidates if item.get("content_type") not in {"market_snapshot"}][:30],
             "sections": [
                 {"key": "ai", "title": "AI", "quota": "2-3"},
                 {"key": "money", "title": "金钱", "quota": "1-2"},
-                {"key": "carbon", "title": "碳基生物观察", "quota": "one commentary paragraph"},
+                {"key": "carbon", "title": "碳基生物观察", "quota": "one human commentary paragraph"},
             ],
         }
         return {
@@ -237,8 +241,11 @@ class ColumnDigestGenerator:
                         "AI section: 2-3 items about current AI direction: labs, models, tools, agents, research, infrastructure, or AI startups. "
                         "Money section: 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, "
                         "funding, acquisitions, revenue, product pricing, macroeconomics, financial markets, asset snapshots, economics, or business model shifts. "
-                        "Carbon section: no items; write a 150-300 Chinese-character commentary based on the first two sections. "
-                        "The commentary can be witty and opinionated, but must not invent facts, give financial advice, or be vulgar. "
+                        "For the Money section, use market_snapshot items only as background data. Prefer news facts first, then attach market data. "
+                        "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
+                        "Carbon section: no items; write a 150-300 Chinese-character personal note based on the first two sections. "
+                        "It should feel like a real person's daily note: relaxed, observant, slightly witty, and easy to edit by a human. "
+                        "It may connect the dots, complain lightly, or mention learning takeaways, but must not invent facts, chase hot takes, or be vulgar. "
                         "Each news item must include title, summary, significance, source_indexes. "
                         "For each item, write in Chinese and cover: what happened, why it matters, and how readers should read the signal. "
                         "Evergreen knowledge cards are not news; use them only as learning context when they help explain the current signals. "

@@ -84,7 +84,8 @@ class Pipeline:
             if include_tldr:
                 candidates.extend(self._fetch_tldr_candidates(date_from, date_to, mail_limit))
             raw_candidates = list(candidates)
-            selected = CandidateAggregator(is_used_url=self.state.is_used_url).aggregate(
+            aggregator = CandidateAggregator(is_used_url=self.state.is_used_url, is_used_key=self.state.is_used_key)
+            selected = aggregator.aggregate(
                 raw_candidates,
                 date_from=date_from,
                 date_to=date_to,
@@ -106,6 +107,7 @@ class Pipeline:
                     date_to=date_to,
                     raw_candidates=raw_candidates,
                     selected_candidates=selected,
+                    dedupe_report=aggregator.last_dedupe_report,
                     digest=digest,
                     html=html,
                     model_payload=self.column_generator.last_model_payload,
@@ -138,6 +140,11 @@ class Pipeline:
             LOGGER.info("creating WeChat draft for issue=%s", issue)
             draft = self.publisher.publish(digest.to_article(), html)
             used_urls = [normalize_url(candidate.url) for candidate in selected]
+            used_keys = [
+                candidate.metadata.get("stable_key") or normalize_url(candidate.url) or candidate.stable_key()
+                for candidate in selected
+                if candidate.content_type != "market_snapshot"
+            ]
             self.state.mark_issue(
                 issue_key,
                 digest.title,
@@ -147,7 +154,8 @@ class Pipeline:
                 draft_media_id=draft.media_id,
             )
             self.state.mark_used_urls(issue_key, used_urls)
-            LOGGER.info("created WeChat draft for issue=%s media_id=%s used_urls=%d", issue, draft.media_id, len(used_urls))
+            self.state.mark_used_keys(issue_key, used_keys)
+            LOGGER.info("created WeChat draft for issue=%s media_id=%s used_urls=%d used_keys=%d", issue, draft.media_id, len(used_urls), len(used_keys))
             return [ProcessResult(issue_key, digest.title, "created", draft.media_id)]
         except Exception as exc:
             LOGGER.exception("failed to run column issue=%s", issue)

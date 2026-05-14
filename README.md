@@ -134,6 +134,8 @@ OPENAI_MODEL=你的模型
 
 默认信息源会偏向“AI 动向 + 金钱/市场 + 经典知识”：HN AI 热点、arXiv AI 论文、GitHub AI/devtool 项目、CoinGecko 加密市场、Stooq 市场快照、内置知识卡。可用 `AI_RSS_URLS` 和 `MONEY_RSS_URLS` 追加你信任的新闻/RSS 源。
 
+重复控制按内容类型区分：文章、论文和仓库默认跨期去重；知识卡有冷却期，避免连续重复；市场快照不参与普通去重，可以每期作为背景数据出现。金钱板块的 prompt 会优先使用新闻事实，市场价格只作为辅助数据，不让模型凭涨跌自行归因。
+
 ## 扩展
 
 新增公开信息源时，优先新增一个 source adapter，让它输出统一的 `SourceCandidate`；新增邮件订阅源时，优先新增 parser，并在 parser registry 中注册。

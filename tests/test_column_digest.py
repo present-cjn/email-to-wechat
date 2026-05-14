@@ -97,6 +97,24 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(digest.sections[0].items[0].source_links, ["https://example.com/ai"])
         self.assertEqual(digest.sections[2].commentary, "AI 在写代码，钱在找故事，人类在刷新余额。")
 
+    def test_model_payload_separates_market_context_and_human_commentary_prompt(self):
+        config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
+        generator = ColumnDigestGenerator(config)
+        payload = generator._payload(
+            sample_article(),
+            [
+                {"title": "Market", "summary": "QQQ", "content_type": "market_snapshot", "bucket": "money"},
+                {"title": "Knowledge", "summary": "Yield curve", "content_type": "knowledge", "bucket": "money"},
+            ],
+        )
+        system_prompt = payload["messages"][0]["content"]
+        user_payload = json.loads(payload["messages"][1]["content"])
+
+        self.assertEqual(user_payload["market_context"][0]["title"], "Market")
+        self.assertEqual(user_payload["knowledge_context"][0]["title"], "Knowledge")
+        self.assertIn("market_snapshot items only as background data", system_prompt)
+        self.assertIn("real person's daily note", system_prompt)
+
     def test_model_response_ignores_non_dict_sections(self):
         config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
         generated = {
@@ -371,6 +389,7 @@ class ColumnDigestTests(unittest.TestCase):
                 os.path.exists(run_dir + "/selected_candidates.json"),
                 os.path.exists(run_dir + "/market_snapshot.json"),
                 os.path.exists(run_dir + "/knowledge_cards.json"),
+                os.path.exists(run_dir + "/dedupe_report.json"),
                 os.path.exists(run_dir + "/model_request.json"),
                 os.path.exists(run_dir + "/model_response_raw.txt"),
                 os.path.exists(run_dir + "/model_response.json"),
@@ -384,7 +403,7 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
         self.assertTrue(used_url_recorded)
-        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True, True, True])
+        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True, True, True, True])
         self.assertNotIn("Bearer", model_request_text)
 
     def test_pipeline_run_column_dry_run_reports_generation_path(self):
