@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "email-to-wechat"
+version = "0.1.0"
+description = "Convert newsletter emails into WeChat Official Account drafts."
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "email-to-wechat" }]
+
+[project.scripts]
+email-to-wechat = "email_to_wechat.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
