@@ -1,0 +1,101 @@
+import json
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from email_to_wechat.config import AppConfig, ImapConfig, MailRuleConfig, OpenAIConfig, WeChatConfig
+from email_to_wechat.models import MailMessage
+from email_to_wechat.pipeline import Pipeline
+from email_to_wechat.state import StateStore
+from email_to_wechat.wechat import WeChatDraftPublisher
+
+
+def test_config(state_db):
+    return AppConfig(
+        log_level="INFO",
+        state_db=state_db,
+        imap=ImapConfig("imap.example.com", 993, "user", "pass"),
+        mail_rule=MailRuleConfig(from_contains="tldr", subject_contains="tldr"),
+        openai=OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN"),
+        wechat=WeChatConfig("appid", "secret", "author", "cover"),
+    )
+
+
+class FakeMailbox:
+    def __init__(self, messages):
+        self.messages = messages
+
+    def fetch_recent(self, limit=10, include_seen=False):
+        return self.messages[:limit]
+
+
+class FakePublisher:
+    def __init__(self):
+        self.published = []
+
+    def publish(self, article, html):
+        self.published.append((article, html))
+        return Mock(media_id="draft-media-id")
+
+
+class WeChatPublisherTests(unittest.TestCase):
+    def test_publish_creates_draft(self):
+        config = WeChatConfig("appid", "secret", "author", "cover")
+        publisher = WeChatDraftPublisher(config)
+        responses = [
+            {"access_token": "token", "expires_in": 7200},
+            {"media_id": "draft-id"},
+        ]
+
+        def fake_urlopen(request, timeout=30):
+            response = Mock()
+            response.read.return_value = json.dumps(responses.pop(0)).encode("utf-8")
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=None)
+            return response
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = publisher.publish(
+                Mock(title="Title", digest="Digest"),
+                "<p>content</p>",
+            )
+
+        self.assertEqual(result.media_id, "draft-id")
+
+
+class PipelineTests(unittest.TestCase):
+    def test_dry_run_does_not_publish(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            message = MailMessage("1", "m1", "hello@tldrnewsletter.com", "TLDR: Test", None, "Body")
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([message]),
+                state=StateStore(config.state_db),
+                publisher=publisher,
+            )
+
+            results = pipeline.run(dry_run=True, limit=1)
+
+        self.assertEqual(results[0].status, "dry-run")
+        self.assertEqual(publisher.published, [])
+
+    def test_publish_marks_processed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            publisher = FakePublisher()
+            message = MailMessage("1", "m1", "hello@tldrnewsletter.com", "TLDR: Test", None, "Body")
+            state = StateStore(config.state_db)
+            pipeline = Pipeline(config, mailbox=FakeMailbox([message]), state=state, publisher=publisher)
+
+            first = pipeline.run(dry_run=False, limit=1)
+            second = pipeline.run(dry_run=False, limit=1)
+
+        self.assertEqual(first[0].status, "created")
+        self.assertEqual(second[0].status, "skipped")
+        self.assertEqual(len(publisher.published), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
