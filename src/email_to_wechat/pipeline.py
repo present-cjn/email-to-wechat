@@ -90,14 +90,16 @@ class Pipeline:
             digest = self.column_generator.generate_from_sources(selected, issue, date_from, date_to)
             html = self.column_renderer.render(digest)
             LOGGER.info(
-                "generated scheduled column issue=%s title=%r sections=%d html_chars=%d",
+                "generated scheduled column issue=%s title=%r sections=%d html_chars=%d generated_by=%s",
                 issue,
                 digest.title,
                 len(digest.sections),
                 len(html),
+                digest.metadata.get("generated_by", ""),
             )
             if dry_run:
-                return [ProcessResult(issue_key, digest.title, "dry-run", "%d html chars" % len(html))]
+                detail = "%d html chars, generated_by=%s" % (len(html), digest.metadata.get("generated_by", "unknown"))
+                return [ProcessResult(issue_key, digest.title, "dry-run", detail)]
 
             LOGGER.info("creating WeChat draft for issue=%s", issue)
             draft = self.publisher.publish(digest.to_article(), html)

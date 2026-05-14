@@ -28,6 +28,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0].source, "hackernews")
         self.assertEqual(candidates[0].score, 120)
+        self.assertIn("Hacker News 热门讨论", candidates[0].summary)
+        self.assertEqual(candidates[0].metadata["hn_url"], "https://news.ycombinator.com/item?id=1")
 
     def test_arxiv_source_parses_atom_entries(self):
         xml = """<?xml version="1.0"?>
@@ -45,6 +47,7 @@ class SourceTests(unittest.TestCase):
 
         self.assertEqual(candidates[0].category_hint, "ai")
         self.assertEqual(candidates[0].url, "https://arxiv.org/abs/2605.00001")
+        self.assertIn("arXiv 论文摘要", candidates[0].summary)
 
     def test_github_source_parses_search_results(self):
         body = json.dumps(
@@ -67,6 +70,7 @@ class SourceTests(unittest.TestCase):
 
         self.assertEqual(candidates[0].source, "github")
         self.assertEqual(candidates[0].metadata["language"], "Python")
+        self.assertIn("stars：99", candidates[0].summary)
 
     def test_multi_source_continues_after_source_failure(self):
         good = Mock()

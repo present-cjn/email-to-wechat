@@ -80,6 +80,7 @@ class ColumnItem:
     summary: str
     significance: str
     source_links: List[str] = field(default_factory=list)
+    source_label: str = ""
 
 
 @dataclass

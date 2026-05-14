@@ -5,7 +5,7 @@ from typing import Callable, Dict, Iterable, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .briefing import NOISE_PATTERN
-from .column_digest import AI_PATTERN, MONEY_PATTERN
+from .column_digest import AI_PATTERN, MONEY_PATTERN, MONEY_STRONG_PATTERN
 from .models import SourceCandidate
 
 LOGGER = logging.getLogger(__name__)
@@ -85,7 +85,9 @@ class CandidateAggregator:
             return candidate
         text = "%s %s" % (candidate.title, candidate.summary)
         bucket = "other"
-        if AI_PATTERN.search(text):
+        if MONEY_STRONG_PATTERN.search(text):
+            bucket = "money"
+        elif AI_PATTERN.search(text):
             bucket = "ai"
         elif MONEY_PATTERN.search(text):
             bucket = "money"

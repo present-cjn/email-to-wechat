@@ -22,7 +22,14 @@ AI_PATTERN = re.compile(
 )
 MONEY_PATTERN = re.compile(
     r"\b(web3|crypto|bitcoin|btc|ethereum|eth|stablecoin|token|defi|coinbase|funding|valuation|"
-    r"acquisition|ipo|revenue|profit|market|stock|fintech|stripe|bank|payment)\b",
+    r"acquisition|ipo|revenue|profit|market|stock|fintech|stripe|bank|payment|pricing|subscription|"
+    r"commercialization|enterprise|chip|semiconductor|datacenter|data center)\b",
+    re.IGNORECASE,
+)
+MONEY_STRONG_PATTERN = re.compile(
+    r"\b(web3|crypto|bitcoin|btc|ethereum|eth|stablecoin|token|defi|coinbase|funding|valuation|"
+    r"acquisition|ipo|revenue|profit|stock|fintech|stripe|bank|payment|pricing|subscription|"
+    r"commercialization|enterprise|chip|semiconductor|datacenter|data center)\b",
     re.IGNORECASE,
 )
 
@@ -112,8 +119,10 @@ class ColumnDigestGenerator:
                     "summary": candidate.summary,
                     "links": [candidate.url] if candidate.url else [],
                     "source": candidate.source,
+                    "source_label": _source_label(candidate.source),
                     "score": candidate.score,
                     "published_at": candidate.published_at.isoformat() if candidate.published_at else "",
+                    "metadata": candidate.metadata,
                 }
             )
         return items
@@ -129,6 +138,8 @@ class ColumnDigestGenerator:
 
     @staticmethod
     def _bucket_for(text: str) -> str:
+        if MONEY_STRONG_PATTERN.search(text):
+            return "money"
         if AI_PATTERN.search(text):
             return "ai"
         if MONEY_PATTERN.search(text):
@@ -137,6 +148,12 @@ class ColumnDigestGenerator:
 
     def _generate_with_model(self, article: Article, candidates: List[Dict[str, Any]]) -> ColumnDigest:
         payload = self._payload(article, candidates)
+        LOGGER.info(
+            "sending column digest request model=%s endpoint=%s candidates=%d",
+            self.config.model,
+            self.config.endpoint(),
+            min(len(candidates), 36),
+        )
         request = urllib.request.Request(
             self.config.endpoint(),
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -148,12 +165,24 @@ class ColumnDigestGenerator:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, json.JSONDecodeError) as exc:
+                status = getattr(response, "status", None) or getattr(response, "code", None)
+                raw = response.read().decode("utf-8")
+                LOGGER.info("column digest response received status=%s chars=%d", status, len(raw))
+        except urllib.error.HTTPError as exc:
+            body = _safe_response_body(exc)
+            LOGGER.warning("column digest request failed status=%s body=%s", exc.code, body)
+            raise TranslationError("HTTP %s from column digest endpoint" % exc.code) from exc
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
             raise TranslationError(str(exc)) from exc
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            LOGGER.warning("column digest response is not JSON: %s", _truncate(raw))
+            raise TranslationError("column digest response was not valid JSON") from exc
         try:
             content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
+            LOGGER.warning("unexpected column digest response shape: %s", _truncate(json.dumps(data, ensure_ascii=False)))
             raise TranslationError("unexpected column digest response shape") from exc
         return self._digest_from_json(article, candidates, content)
 
@@ -180,11 +209,14 @@ class ColumnDigestGenerator:
                         "Use candidate tech-news items as factual input. Return only JSON with title, issue, intro, sections. "
                         "The output must have exactly three sections with keys ai, money, carbon. "
                         "AI section: 2-3 items about AI, models, tools, agents, research, infrastructure. "
-                        "Money section: 1-2 items about Web3, markets, business, acquisitions, funding, commercialization. "
+                        "Money section: 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, "
+                        "funding, acquisitions, revenue, product pricing, or business model shifts. "
                         "Carbon section: no items; write a 150-300 Chinese-character commentary based on the first two sections. "
                         "The commentary can be witty and opinionated, but must not invent facts, give financial advice, or be vulgar. "
                         "Each news item must include title, summary, significance, source_indexes. "
-                        "Readers must understand the news without opening links. Source indexes are 0-based candidate indexes."
+                        "For each item, write in Chinese and cover: what happened, why it matters, and how readers should read the signal. "
+                        "Do not translate mechanically. Readers must understand the news without opening links. "
+                        "Source indexes are 0-based candidate indexes."
                     ),
                 },
                 {"role": "user", "content": json.dumps(content, ensure_ascii=False)},
@@ -197,7 +229,11 @@ class ColumnDigestGenerator:
         candidates: List[Dict[str, Any]],
         content: str,
     ) -> ColumnDigest:
-        parsed = json.loads(_strip_json_fence(content))
+        try:
+            parsed = json.loads(_strip_json_fence(content))
+        except json.JSONDecodeError as exc:
+            LOGGER.warning("column digest model content was not JSON: %s", _truncate(content))
+            raise TranslationError("column digest model content was not valid JSON") from exc
         sections = []
         raw_sections = {}
         for section in parsed.get("sections", []):
@@ -208,15 +244,18 @@ class ColumnDigestGenerator:
             items = []
             for raw_item in raw_section.get("items", []):
                 links = []
+                source_labels = []
                 for index in raw_item.get("source_indexes", []):
                     if isinstance(index, int) and 0 <= index < len(candidates):
                         links.extend(candidates[index].get("links", []))
+                        source_labels.append(candidates[index].get("source_label") or candidates[index].get("source", ""))
                 items.append(
                     ColumnItem(
                         title=raw_item.get("title", "科技动态"),
                         summary=raw_item.get("summary", ""),
                         significance=raw_item.get("significance", ""),
                         source_links=_dedupe_links(links),
+                        source_label=_dedupe_source_labels(source_labels),
                     )
                 )
             sections.append(
@@ -252,14 +291,14 @@ class ColumnDigestGenerator:
                 "🧬 三、碳基生物观察",
                 "我的碎碎念",
                 [],
-                "今天的信号很直白：AI 继续往前冲，钱继续寻找故事，碳基生物继续在工具和焦虑之间横跳。建议人工审核后再发布。",
+                "这是一版未经过模型改写的兜底草稿，只能说明候选池里出现了哪些信号，不能直接代表正式选题判断。建议先检查模型日志，再决定是否发布。",
             ),
         ]
         return ColumnDigest(
             title=self._default_title(article),
             issue=self._issue(article),
             date=article.date,
-            intro="今天从 TLDR 候选条目里挑出 AI 与金钱相关动态，作为栏目草稿。",
+            intro="模型生成未成功，下面是从多来源候选池里机械筛出的待改写草稿。",
             sections=sections,
             source=article.source,
             original_message_id=article.original_message_id,
@@ -331,14 +370,11 @@ class ColumnDigestHTMLRenderer:
                 '<p style="margin:0 0 10px;color:#4b5563;"><strong>为什么重要：</strong>%s</p>'
                 % escape(item.significance)
             )
-        if item.source_links:
-            links = []
-            for link_index, link in enumerate(item.source_links, start=1):
-                links.append(
-                    '<a href="%s" style="color:#2563eb;text-decoration:none;">来源%s</a>'
-                    % (escape(link, quote=True), link_index)
-                )
-            pieces.append('<p style="margin:0;color:#6b7280;font-size:13px;">%s</p>' % "  ".join(links))
+        if item.source_label:
+            pieces.append(
+                '<p style="margin:0;color:#6b7280;font-size:13px;">来源：%s</p>'
+                % escape(item.source_label)
+            )
         pieces.append("</section>")
         return "\n".join(pieces)
 
@@ -352,9 +388,43 @@ def _section_specs():
 
 
 def _fallback_item(candidate: Dict[str, Any]) -> ColumnItem:
+    source_label = candidate.get("source_label") or _source_label(candidate.get("source") or candidate.get("category", ""))
     return ColumnItem(
         title=candidate["title"] or "科技动态",
         summary=candidate["summary"],
-        significance="这条动态来自候选源，建议人工审核后再发布。",
+        significance="这是候选源里的原始信号，还没有被模型改写成正式中文栏目。",
         source_links=candidate["links"],
+        source_label=source_label,
     )
+
+
+def _source_label(source: str) -> str:
+    labels = {
+        "hackernews": "Hacker News",
+        "arxiv": "arXiv",
+        "github": "GitHub",
+        "tldr": "TLDR",
+        "multi-source": "多来源",
+    }
+    return labels.get((source or "").lower(), source or "")
+
+
+def _dedupe_source_labels(labels: List[str]) -> str:
+    result = []
+    for label in labels:
+        if label and label not in result:
+            result.append(label)
+    return " / ".join(result)
+
+
+def _truncate(value: str, limit: int = 600) -> str:
+    if len(value) <= limit:
+        return value
+    return value[:limit] + "...[truncated]"
+
+
+def _safe_response_body(exc: urllib.error.HTTPError) -> str:
+    try:
+        return _truncate(exc.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return ""

@@ -135,7 +135,7 @@ class ColumnDigestTests(unittest.TestCase):
             date=None,
             intro="今天继续观察。",
             sections=[
-                ColumnSection("ai", "🤖 一、AI", "硅基的狂欢", [ColumnItem("标题", "摘要", "意义", [])]),
+                ColumnSection("ai", "🤖 一、AI", "硅基的狂欢", [ColumnItem("标题", "摘要", "意义", ["https://example.com"], "Hacker News")]),
                 ColumnSection("money", "💰 二、金钱", "印钞机与游乐场", []),
                 ColumnSection("carbon", "🧬 三、碳基生物观察", "我的碎碎念", [], "评论"),
             ],
@@ -148,6 +148,34 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertIn("🤖 一、AI", html)
         self.assertIn("💰 二、金钱", html)
         self.assertIn("🧬 三、碳基生物观察", html)
+        self.assertIn("来源：Hacker News", html)
+        self.assertNotIn("来源1", html)
+        self.assertNotIn("href=", html)
+
+    def test_fallback_uses_multi_source_draft_copy(self):
+        config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
+        digest = ColumnDigestGenerator(config).generate_from_sources(
+            [
+                SourceCandidate(
+                    "hackernews",
+                    "Claude for Small Business",
+                    "Hacker News 热门讨论。",
+                    "https://example.com/claude",
+                    datetime(2026, 5, 17),
+                    120,
+                    "money",
+                )
+            ],
+            issue="2026-05-18",
+            date_from=date(2026, 5, 15),
+            date_to=date(2026, 5, 18),
+        )
+        html = ColumnDigestHTMLRenderer().render(digest)
+
+        self.assertIn("模型生成未成功", digest.intro)
+        self.assertNotIn("TLDR 候选条目", html)
+        self.assertIn("来源：Hacker News", html)
+        self.assertNotIn("来源1", html)
 
     def test_generate_from_sources_uses_issue_and_source_links(self):
         config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
@@ -180,6 +208,22 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(digest.issue, "2026-05-18")
         self.assertEqual(digest.source, "multi-source")
         self.assertEqual(digest.sections[0].items[0].source_links, ["https://example.com/ai"])
+        self.assertEqual(digest.sections[0].items[0].source_label, "Hacker News")
+
+    def test_model_invalid_json_falls_back_and_logs_response_excerpt(self):
+        config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
+        response = Mock()
+        response.status = 200
+        response.read.return_value = json.dumps({"choices": [{"message": {"content": "not json"}}]}).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with patch("urllib.request.urlopen", return_value=response):
+            with self.assertLogs("email_to_wechat.column_digest", level="WARNING") as logs:
+                digest = ColumnDigestGenerator(config).generate(sample_article())
+
+        self.assertEqual(digest.metadata["generated_by"], "fallback")
+        self.assertIn("model content was not JSON", "\n".join(logs.output))
 
     def test_pipeline_column_mode_publishes_column_digest(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -251,6 +295,41 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
         self.assertTrue(used_url_recorded)
+
+    def test_pipeline_run_column_dry_run_reports_generation_path(self):
+        class FakeSourceFetcher:
+            def fetch(self, date_from, date_to, limit_per_source):
+                return [
+                    SourceCandidate(
+                        "hackernews",
+                        "OpenAI model launch",
+                        "AI model improves coding.",
+                        "https://example.com/ai",
+                        datetime(2026, 5, 17),
+                        100,
+                    )
+                ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = test_config(temp_dir + "/state.sqlite")
+            pipeline = Pipeline(
+                config,
+                mailbox=FakeMailbox([]),
+                state=StateStore(config.state_db),
+                publisher=FakePublisher(),
+                source_fetcher=FakeSourceFetcher(),
+            )
+
+            results = pipeline.run_column(
+                dry_run=True,
+                issue="2026-05-18",
+                date_from=date(2026, 5, 15),
+                date_to=date(2026, 5, 18),
+                include_tldr=False,
+            )
+
+        self.assertEqual(results[0].status, "dry-run")
+        self.assertIn("generated_by=fallback", results[0].detail)
 
 
 if __name__ == "__main__":

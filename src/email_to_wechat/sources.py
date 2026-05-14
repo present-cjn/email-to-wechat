@@ -46,15 +46,26 @@ class HackerNewsSource(BaseSource):
             if not _in_window(published_at, date_from, date_to):
                 continue
             url = item.get("url") or ("https://news.ycombinator.com/item?id=%s" % item.get("id", item_id))
+            hn_url = "https://news.ycombinator.com/item?id=%s" % item.get("id", item_id)
+            score = int(item.get("score", 0) or 0)
+            comments = int(item.get("descendants", 0) or 0)
             candidates.append(
                 SourceCandidate(
                     source=self.name,
                     title=item.get("title", ""),
-                    summary="HN score %s, comments %s" % (item.get("score", 0), item.get("descendants", 0)),
+                    summary=(
+                        "Hacker News 热门讨论：%s 分，%s 条评论。该条目代表开发者社区正在关注这个议题，"
+                        "适合作为技术圈风向信号；需要结合原文或讨论判断事实细节。"
+                    )
+                    % (score, comments),
                     url=url,
                     published_at=published_at,
-                    score=float(item.get("score", 0)),
-                    metadata={"hn_id": str(item.get("id", item_id))},
+                    score=float(score),
+                    metadata={
+                        "hn_id": str(item.get("id", item_id)),
+                        "hn_url": hn_url,
+                        "comments": str(comments),
+                    },
                 )
             )
             if len(candidates) >= limit:
@@ -94,7 +105,7 @@ class ArxivSource(BaseSource):
                 SourceCandidate(
                     source=self.name,
                     title=title,
-                    summary=summary[:500],
+                    summary=("arXiv 论文摘要：%s" % summary)[:700],
                     url=url,
                     published_at=published_at,
                     score=20.0,
@@ -131,15 +142,22 @@ class GitHubSearchSource(BaseSource):
             published_at = _parse_datetime(item.get("created_at", ""))
             if not _in_window(published_at, date_from, date_to):
                 continue
+            stars = int(item.get("stargazers_count", 0) or 0)
+            language = item.get("language") or "Unknown"
+            description = item.get("description") or "No description."
             candidates.append(
                 SourceCandidate(
                     source=self.name,
                     title=item.get("full_name") or item.get("name", ""),
-                    summary=item.get("description") or "",
+                    summary="GitHub 新项目：%s；语言：%s；stars：%s。它可能代表开发者工具或开源生态的新动向。" % (
+                        description,
+                        language,
+                        stars,
+                    ),
                     url=item.get("html_url", ""),
                     published_at=published_at,
-                    score=float(item.get("stargazers_count", 0)),
-                    metadata={"language": item.get("language") or ""},
+                    score=float(stars),
+                    metadata={"language": language, "stars": str(stars)},
                 )
             )
         LOGGER.info("fetched %d candidates from GitHub search", len(candidates))
