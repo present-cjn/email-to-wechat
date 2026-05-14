@@ -35,7 +35,7 @@ PYTHONPATH=src python3 -m email_to_wechat render-sample samples/tldr.eml
 PYTHONPATH=src python3 -m email_to_wechat check-config
 ```
 
-`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、模型请求、模型原始返回和本地 HTML 预览保存到 `.runs/column/<issue>/`。
+`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、市场快照、知识卡、模型请求、模型原始返回和本地 HTML 预览保存到 `.runs/column/<issue>/`。
 
 真实创建草稿：
 
@@ -131,6 +131,8 @@ OPENAI_MODEL=你的模型
 ```
 
 正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。`run-column` 会先把多来源条目统一成候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的三栏中文草稿。公众号正文默认只展示“来源：Hacker News / arXiv / GitHub”等文本来源，不直接渲染外部链接。
+
+默认信息源会偏向“AI 动向 + 金钱/市场 + 经典知识”：HN AI 热点、arXiv AI 论文、GitHub AI/devtool 项目、CoinGecko 加密市场、Stooq 市场快照、内置知识卡。可用 `AI_RSS_URLS` 和 `MONEY_RSS_URLS` 追加你信任的新闻/RSS 源。
 
 ## 扩展
 

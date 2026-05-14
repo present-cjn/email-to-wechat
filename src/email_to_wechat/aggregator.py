@@ -12,8 +12,9 @@ LOGGER = logging.getLogger(__name__)
 
 
 class CandidateAggregator:
-    def __init__(self, is_used_url: Optional[Callable[[str], bool]] = None) -> None:
+    def __init__(self, is_used_url: Optional[Callable[[str], bool]] = None, section_quotas: Optional[Dict[str, int]] = None) -> None:
         self.is_used_url = is_used_url or (lambda url: False)
+        self.section_quotas = section_quotas or {"ai": 8, "money": 8, "other": 4}
 
     def aggregate(
         self,
@@ -46,8 +47,7 @@ class CandidateAggregator:
             seen_titles.add(title_key)
             filtered.append(self._with_bucket(candidate))
 
-        ranked = sorted(filtered, key=self._rank_key, reverse=True)
-        selected = ranked[:max_candidates]
+        selected = self._select_by_section(filtered, max_candidates)
         LOGGER.info(
             "aggregated source candidates total=%d useful=%d selected=%d ai=%d money=%d other=%d",
             total,
@@ -57,6 +57,34 @@ class CandidateAggregator:
             sum(1 for item in selected if item.category_hint == "money"),
             sum(1 for item in selected if item.category_hint == "other"),
         )
+        return selected
+
+    def _select_by_section(self, candidates: List[SourceCandidate], max_candidates: int) -> List[SourceCandidate]:
+        groups: Dict[str, List[SourceCandidate]] = {"ai": [], "money": [], "other": []}
+        for candidate in candidates:
+            groups.setdefault(self._section_for(candidate), []).append(candidate)
+        for key in list(groups):
+            groups[key] = sorted(groups[key], key=self._rank_key, reverse=True)
+
+        selected: List[SourceCandidate] = []
+        seen = set()
+        for section in ("ai", "money", "other"):
+            quota = self.section_quotas.get(section, 0)
+            for candidate in groups.get(section, [])[:quota]:
+                selected.append(self._with_selection_reason(candidate, section))
+                seen.add(candidate.stable_key())
+                if len(selected) >= max_candidates:
+                    return selected
+
+        leftovers = []
+        for candidates_for_section in groups.values():
+            for candidate in candidates_for_section:
+                if candidate.stable_key() not in seen:
+                    leftovers.append(candidate)
+        for candidate in sorted(leftovers, key=self._rank_key, reverse=True):
+            selected.append(self._with_selection_reason(candidate, self._section_for(candidate)))
+            if len(selected) >= max_candidates:
+                break
         return selected
 
     @staticmethod
@@ -82,7 +110,9 @@ class CandidateAggregator:
     @staticmethod
     def _with_bucket(candidate: SourceCandidate) -> SourceCandidate:
         if candidate.category_hint:
-            return candidate
+            if candidate.section_hint:
+                return candidate
+            return _copy_candidate(candidate, section_hint=candidate.category_hint)
         text = "%s %s" % (candidate.title, candidate.summary)
         bucket = "other"
         if MONEY_STRONG_PATTERN.search(text):
@@ -93,15 +123,20 @@ class CandidateAggregator:
             bucket = "money"
         metadata = dict(candidate.metadata)
         metadata["normalized_url"] = normalize_url(candidate.url)
-        return SourceCandidate(
-            source=candidate.source,
-            title=candidate.title,
-            summary=candidate.summary,
-            url=candidate.url,
-            published_at=candidate.published_at,
-            score=candidate.score,
-            category_hint=bucket,
-            metadata=metadata,
+        return _copy_candidate(candidate, category_hint=bucket, section_hint=bucket, metadata=metadata)
+
+    @staticmethod
+    def _section_for(candidate: SourceCandidate) -> str:
+        section = candidate.section_hint or candidate.category_hint or "other"
+        return section if section in {"ai", "money", "other"} else "other"
+
+    @staticmethod
+    def _with_selection_reason(candidate: SourceCandidate, section: str) -> SourceCandidate:
+        if candidate.selection_reason:
+            return candidate
+        return _copy_candidate(
+            candidate,
+            selection_reason="selected for %s by score %.2f from %s" % (section, candidate.score, candidate.source),
         )
 
     @staticmethod
@@ -114,7 +149,10 @@ class CandidateAggregator:
         timestamp = 0.0
         if candidate.published_at:
             timestamp = datetime.combine(candidate.published_at.date(), time()).timestamp()
-        return candidate.score + bucket_bonus + source_bonus, timestamp
+        quality = candidate.source_quality or 1.0
+        freshness = candidate.freshness if candidate.freshness is not None else 1.0
+        evergreen_penalty = -2.0 if candidate.evergreen else 0.0
+        return (candidate.score * quality * freshness) + bucket_bonus + source_bonus + evergreen_penalty, timestamp
 
 
 def normalize_url(url: str) -> str:
@@ -147,6 +185,31 @@ def candidates_to_model_payload(candidates: List[SourceCandidate]) -> List[Dict[
                 "source": candidate.source,
                 "score": candidate.score,
                 "published_at": candidate.published_at.isoformat() if candidate.published_at else "",
+                "section_hint": candidate.section_hint,
+                "topic_tags": candidate.topic_tags,
+                "evergreen": candidate.evergreen,
+                "selection_reason": candidate.selection_reason,
             }
         )
     return payload
+
+
+def _copy_candidate(candidate: SourceCandidate, **updates) -> SourceCandidate:
+    values = {
+        "source": candidate.source,
+        "title": candidate.title,
+        "summary": candidate.summary,
+        "url": candidate.url,
+        "published_at": candidate.published_at,
+        "score": candidate.score,
+        "category_hint": candidate.category_hint,
+        "metadata": candidate.metadata,
+        "section_hint": candidate.section_hint,
+        "topic_tags": candidate.topic_tags,
+        "freshness": candidate.freshness,
+        "evergreen": candidate.evergreen,
+        "source_quality": candidate.source_quality,
+        "selection_reason": candidate.selection_reason,
+    }
+    values.update(updates)
+    return SourceCandidate(**values)

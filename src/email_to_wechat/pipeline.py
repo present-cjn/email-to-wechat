@@ -33,7 +33,7 @@ class Pipeline:
         self.mailbox = mailbox or ImapMailbox(config.imap)
         self.state = state or StateStore(config.state_db)
         self.publisher = publisher or WeChatDraftPublisher(config.wechat)
-        self.source_fetcher = source_fetcher or MultiSourceFetcher()
+        self.source_fetcher = source_fetcher or MultiSourceFetcher(config=config.sources)
         self.rule = MailRule.from_config(config.mail_rule)
         self.parsers = ParserRegistry()
         self.translator = OpenAICompatibleTranslator(config.openai)

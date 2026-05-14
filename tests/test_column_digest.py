@@ -369,6 +369,8 @@ class ColumnDigestTests(unittest.TestCase):
             artifact_files_exist = [
                 os.path.exists(run_dir + "/raw_candidates.json"),
                 os.path.exists(run_dir + "/selected_candidates.json"),
+                os.path.exists(run_dir + "/market_snapshot.json"),
+                os.path.exists(run_dir + "/knowledge_cards.json"),
                 os.path.exists(run_dir + "/model_request.json"),
                 os.path.exists(run_dir + "/model_response_raw.txt"),
                 os.path.exists(run_dir + "/model_response.json"),
@@ -382,7 +384,7 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
         self.assertTrue(used_url_recorded)
-        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True])
+        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True, True, True])
         self.assertNotIn("Bearer", model_request_text)
 
     def test_pipeline_run_column_dry_run_reports_generation_path(self):

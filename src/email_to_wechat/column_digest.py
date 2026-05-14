@@ -139,6 +139,10 @@ class ColumnDigestGenerator:
                     "score": candidate.score,
                     "published_at": candidate.published_at.isoformat() if candidate.published_at else "",
                     "metadata": candidate.metadata,
+                    "section_hint": candidate.section_hint,
+                    "topic_tags": candidate.topic_tags,
+                    "evergreen": candidate.evergreen,
+                    "selection_reason": candidate.selection_reason,
                 }
             )
         return items
@@ -230,13 +234,14 @@ class ColumnDigestGenerator:
                         "Return a single valid JSON object. Do not return markdown. Do not omit quotes. "
                         "The output must have exactly three sections with keys ai, money, carbon. "
                         "The sections field must be an array, not an object. "
-                        "AI section: 2-3 items about AI, models, tools, agents, research, infrastructure. "
+                        "AI section: 2-3 items about current AI direction: labs, models, tools, agents, research, infrastructure, or AI startups. "
                         "Money section: 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, "
-                        "funding, acquisitions, revenue, product pricing, or business model shifts. "
+                        "funding, acquisitions, revenue, product pricing, macroeconomics, financial markets, asset snapshots, economics, or business model shifts. "
                         "Carbon section: no items; write a 150-300 Chinese-character commentary based on the first two sections. "
                         "The commentary can be witty and opinionated, but must not invent facts, give financial advice, or be vulgar. "
                         "Each news item must include title, summary, significance, source_indexes. "
                         "For each item, write in Chinese and cover: what happened, why it matters, and how readers should read the signal. "
+                        "Evergreen knowledge cards are not news; use them only as learning context when they help explain the current signals. "
                         "Do not translate mechanically. Readers must understand the news without opening links. "
                         "Source indexes are 0-based candidate indexes."
                     ),
@@ -424,8 +429,15 @@ def _fallback_item(candidate: Dict[str, Any]) -> ColumnItem:
 def _source_label(source: str) -> str:
     labels = {
         "hackernews": "Hacker News",
+        "hackernews_ai": "Hacker News",
         "arxiv": "arXiv",
         "github": "GitHub",
+        "github_ai": "GitHub",
+        "money_market": "市场数据",
+        "coingecko": "CoinGecko",
+        "knowledge_cards": "知识卡",
+        "ai_news": "AI News",
+        "money_news": "Money News",
         "tldr": "TLDR",
         "multi-source": "多来源",
     }

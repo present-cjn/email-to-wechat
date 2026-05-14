@@ -39,6 +39,19 @@ class CandidateAggregatorTests(unittest.TestCase):
         self.assertEqual(result, [])
         self.assertEqual(len(included), 1)
 
+    def test_selects_by_section_quota_before_leftover_score(self):
+        candidates = [
+            SourceCandidate("github_ai", "Huge generic repo", "AI", "https://example.com/generic", datetime(2026, 5, 12), 5000, "ai", section_hint="ai"),
+            SourceCandidate("github_ai", "Second AI repo", "AI", "https://example.com/ai2", datetime(2026, 5, 12), 2000, "ai", section_hint="ai"),
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 12), 30, "money", section_hint="money"),
+            SourceCandidate("knowledge_cards", "What is yield curve", "macro lesson", "", datetime(2026, 5, 12), 8, "money", section_hint="money", evergreen=True),
+        ]
+
+        result = CandidateAggregator(section_quotas={"ai": 1, "money": 2, "other": 0}).aggregate(candidates)
+
+        self.assertEqual([item.title for item in result], ["Huge generic repo", "NASDAQ snapshot", "What is yield curve", "Second AI repo"])
+        self.assertEqual(result[0].selection_reason.startswith("selected for ai"), True)
+
 
 if __name__ == "__main__":
     unittest.main()

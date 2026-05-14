@@ -3,7 +3,18 @@ import unittest
 from datetime import date
 from unittest.mock import Mock, patch
 
-from email_to_wechat.sources import ArxivSource, GitHubSearchSource, HackerNewsSource, MultiSourceFetcher, SourceFetchError
+from email_to_wechat.config import SourceConfig
+from email_to_wechat.sources import (
+    ArxivSource,
+    GitHubSearchSource,
+    HackerNewsAISource,
+    HackerNewsSource,
+    KnowledgeCardSource,
+    MarketSnapshotSource,
+    MultiSourceFetcher,
+    RSSSource,
+    SourceFetchError,
+)
 
 
 def response_with(body):
@@ -30,6 +41,19 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(candidates[0].score, 120)
         self.assertIn("Hacker News 热门讨论", candidates[0].summary)
         self.assertEqual(candidates[0].metadata["hn_url"], "https://news.ycombinator.com/item?id=1")
+        self.assertEqual(candidates[0].section_hint, "ai")
+
+    def test_hacker_news_ai_source_filters_non_ai_titles(self):
+        responses = [
+            response_with(json.dumps([1, 2])),
+            response_with(json.dumps({"id": 1, "type": "story", "title": "OpenAI model news", "url": "https://example.com/ai", "time": 1778544000, "score": 120, "descendants": 30})),
+            response_with(json.dumps({"id": 2, "type": "story", "title": "Local domain setup", "url": "https://example.com/domain", "time": 1778544000, "score": 80, "descendants": 10})),
+        ]
+
+        with patch("urllib.request.urlopen", side_effect=responses):
+            candidates = HackerNewsAISource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=2)
+
+        self.assertEqual([item.title for item in candidates], ["OpenAI model news"])
 
     def test_arxiv_source_parses_atom_entries(self):
         xml = """<?xml version="1.0"?>
@@ -46,6 +70,7 @@ class SourceTests(unittest.TestCase):
             candidates = ArxivSource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=5)
 
         self.assertEqual(candidates[0].category_hint, "ai")
+        self.assertEqual(candidates[0].section_hint, "ai")
         self.assertEqual(candidates[0].url, "https://arxiv.org/abs/2605.00001")
         self.assertIn("arXiv 论文摘要", candidates[0].summary)
 
@@ -68,9 +93,50 @@ class SourceTests(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=response_with(body)):
             candidates = GitHubSearchSource().fetch(date_from=date(2026, 5, 12), date_to=date(2026, 5, 13), limit=5)
 
-        self.assertEqual(candidates[0].source, "github")
+        self.assertEqual(candidates[0].source, "github_ai")
         self.assertEqual(candidates[0].metadata["language"], "Python")
         self.assertIn("stars：99", candidates[0].summary)
+        self.assertEqual(candidates[0].section_hint, "ai")
+
+    def test_market_snapshot_source_parses_stooq_and_coingecko(self):
+        stooq_csv = "Symbol,Date,Time,Open,High,Low,Close,Volume\nQQQ.US,2026-05-12,22:00:00,100,101,99,101,1000\n"
+        coingecko = json.dumps({"bitcoin": {"usd": 65000, "usd_24h_change": 1.23}})
+
+        with patch("urllib.request.urlopen", side_effect=[response_with(stooq_csv), response_with(coingecko)]):
+            candidates = MarketSnapshotSource(symbols=["qqq.us"], coingecko_ids=["bitcoin"]).fetch(limit=5)
+
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(candidates[0].section_hint, "money")
+        self.assertIn("纳指100ETF", candidates[0].title)
+        self.assertEqual(candidates[1].source, "coingecko")
+        self.assertIn("Web3", candidates[1].summary)
+
+    def test_knowledge_cards_create_evergreen_money_and_ai_candidates(self):
+        candidates = KnowledgeCardSource().fetch(limit=10)
+
+        self.assertTrue(any(item.section_hint == "money" and item.evergreen for item in candidates))
+        self.assertTrue(any(item.section_hint == "ai" and item.evergreen for item in candidates))
+
+    def test_rss_source_parses_atom_feed(self):
+        xml = """<?xml version="1.0"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <title>AI startup pricing shift</title>
+            <link href="https://example.com/ai-news"/>
+            <summary>AI startup changes pricing.</summary>
+            <updated>2026-05-12T08:00:00Z</updated>
+          </entry>
+        </feed>"""
+
+        with patch("urllib.request.urlopen", return_value=response_with(xml)):
+            candidates = RSSSource("ai_news", ["https://example.com/feed"], "ai", "ai", ["company"]).fetch(
+                date_from=date(2026, 5, 12),
+                date_to=date(2026, 5, 13),
+            )
+
+        self.assertEqual(candidates[0].source, "ai_news")
+        self.assertEqual(candidates[0].url, "https://example.com/ai-news")
+        self.assertEqual(candidates[0].section_hint, "ai")
 
     def test_multi_source_continues_after_source_failure(self):
         good = Mock()
@@ -84,6 +150,13 @@ class SourceTests(unittest.TestCase):
 
         self.assertEqual(candidates, [])
         good.fetch.assert_called_once()
+
+    def test_multi_source_default_includes_market_and_knowledge_sources(self):
+        source_names = [source.name for source in MultiSourceFetcher(config=SourceConfig()).sources]
+
+        self.assertIn("hackernews_ai", source_names)
+        self.assertIn("money_market", source_names)
+        self.assertIn("knowledge_cards", source_names)
 
 
 if __name__ == "__main__":

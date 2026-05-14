@@ -125,6 +125,12 @@ class SourceCandidate:
     score: float = 0.0
     category_hint: str = ""
     metadata: Dict[str, str] = field(default_factory=dict)
+    section_hint: str = ""
+    topic_tags: List[str] = field(default_factory=list)
+    freshness: float = 1.0
+    evergreen: bool = False
+    source_quality: float = 1.0
+    selection_reason: str = ""
 
     def stable_key(self) -> str:
         return self.url or "%s:%s" % (self.source, self.title)

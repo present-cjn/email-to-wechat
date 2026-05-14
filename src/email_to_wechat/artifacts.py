@@ -52,6 +52,34 @@ class RunArtifactWriter:
                 "items": selected_list,
             },
         )
+        market_items = [
+            item
+            for item in raw_list
+            if item.section_hint == "money" and ("market" in item.topic_tags or item.source in {"money_market", "coingecko"})
+        ]
+        knowledge_items = [item for item in raw_list if item.evergreen or item.source == "knowledge_cards"]
+        self._write_json(
+            run_dir,
+            "market_snapshot.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": len(market_items),
+                "items": market_items,
+            },
+        )
+        self._write_json(
+            run_dir,
+            "knowledge_cards.json",
+            {
+                "issue": issue,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": len(knowledge_items),
+                "items": knowledge_items,
+            },
+        )
         if model_payload is not None:
             self._write_json(run_dir, "model_request.json", sanitize(model_payload))
         if model_response_raw:

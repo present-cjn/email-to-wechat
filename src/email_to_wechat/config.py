@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List
 
 
@@ -42,6 +42,11 @@ def _get_int(values: Dict[str, str], key: str, default: int) -> int:
 
 def _get(values: Dict[str, str], key: str, default: str = "") -> str:
     return values.get(key, os.environ.get(key, default))
+
+
+def _get_list(values: Dict[str, str], key: str, default: str = "") -> List[str]:
+    raw = _get(values, key, default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 @dataclass(frozen=True)
@@ -103,6 +108,14 @@ class WeChatConfig:
 
 
 @dataclass(frozen=True)
+class SourceConfig:
+    ai_rss_urls: List[str] = field(default_factory=list)
+    money_rss_urls: List[str] = field(default_factory=list)
+    market_symbols: List[str] = field(default_factory=list)
+    coingecko_ids: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class AppConfig:
     log_level: str
     state_db: str
@@ -110,6 +123,7 @@ class AppConfig:
     mail_rule: MailRuleConfig
     openai: OpenAIConfig
     wechat: WeChatConfig
+    sources: SourceConfig = field(default_factory=SourceConfig)
 
     @classmethod
     def from_env_file(cls, path: str = ".env") -> "AppConfig":
@@ -145,6 +159,12 @@ class AppConfig:
                 cover_media_id=_get(values, "WECHAT_COVER_MEDIA_ID"),
                 need_open_comment=_get_int(values, "WECHAT_NEED_OPEN_COMMENT", 0),
                 only_fans_can_comment=_get_int(values, "WECHAT_ONLY_FANS_CAN_COMMENT", 0),
+            ),
+            sources=SourceConfig(
+                ai_rss_urls=_get_list(values, "AI_RSS_URLS"),
+                money_rss_urls=_get_list(values, "MONEY_RSS_URLS"),
+                market_symbols=_get_list(values, "MARKET_SYMBOLS", "qqq.us,gld.us,ashr.us"),
+                coingecko_ids=_get_list(values, "COINGECKO_IDS", "bitcoin,ethereum"),
             ),
         )
 
