@@ -221,8 +221,8 @@ class ColumnDigestGenerator:
             "news_candidates": [item for item in candidates if item.get("content_type") not in {"market_snapshot", "knowledge"}][:30],
             "sections": [
                 {"key": "ai", "title": "AI", "quota": "2-3"},
-                {"key": "money", "title": "金钱", "quota": "1-2"},
-                {"key": "carbon", "title": "碳基生物观察", "quota": "one human commentary paragraph"},
+                {"key": "money", "title": "金钱", "quota": "market snapshot first, then 1-2 items"},
+                {"key": "carbon", "title": "碳基生物碎碎念", "quota": "one human commentary paragraph"},
             ],
         }
         return {
@@ -239,9 +239,10 @@ class ColumnDigestGenerator:
                         "The output must have exactly three sections with keys ai, money, carbon. "
                         "The sections field must be an array, not an object. "
                         "AI section: 2-3 items about current AI direction: labs, models, tools, agents, research, infrastructure, or AI startups. "
-                        "Money section: 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, "
-                        "funding, acquisitions, revenue, product pricing, macroeconomics, financial markets, asset snapshots, economics, or business model shifts. "
-                        "For the Money section, use market_snapshot items only as background data. Prefer news facts first, then attach market data. "
+                        "Money section: the first item must be a neutral market thermometer based on market_context when market_context exists; "
+                        "then write 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, funding, acquisitions, "
+                        "revenue, product pricing, macroeconomics, financial markets, economics, or business model shifts. "
+                        "For the market thermometer, report the data plainly and do not infer causes. "
                         "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
                         "Carbon section: no items; write a required 150-300 Chinese-character commentary field based on the first two sections. "
                         "It should feel like a real person's daily note: relaxed, observant, slightly witty, and easy to edit by a human. "
@@ -320,14 +321,18 @@ class ColumnDigestGenerator:
 
     def _fallback_digest(self, article: Article, candidates: List[Dict[str, Any]]) -> ColumnDigest:
         ai_items = [item for item in candidates if item["bucket"] == "ai"][:3]
-        money_items = [item for item in candidates if item["bucket"] == "money"][:2]
+        market_items = [item for item in candidates if item.get("content_type") == "market_snapshot"]
+        non_market_money_items = [
+            item for item in candidates if item["bucket"] == "money" and item.get("content_type") != "market_snapshot"
+        ]
+        money_items = market_items[:4] + non_market_money_items[:2]
         sections = [
-            ColumnSection("ai", "🤖 一、AI", "硅基的狂欢", [_fallback_item(item) for item in ai_items]),
-            ColumnSection("money", "💰 二、金钱", "印钞机与游乐场", [_fallback_item(item) for item in money_items]),
+            ColumnSection("ai", "🤖 一、AI", "", [_fallback_item(item) for item in ai_items]),
+            ColumnSection("money", "💰 二、金钱", "", [_fallback_item(item) for item in money_items]),
             ColumnSection(
                 "carbon",
-                "🧬 三、碳基生物观察",
-                "我的碎碎念",
+                "🧬 三、碳基生物碎碎念",
+                "",
                 [],
                 "这是一版未经过模型改写的兜底草稿，只能说明候选池里出现了哪些信号，不能直接代表正式选题判断。建议先检查模型日志，再决定是否发布。",
             ),
@@ -380,8 +385,9 @@ class ColumnDigestHTMLRenderer:
             '<section style="margin:28px 0 0;">',
             '<p style="margin:0 0 4px;font-size:18px;font-weight:700;color:#111827;">%s</p>'
             % escape(section.title),
-            '<p style="margin:0 0 14px;color:#6b7280;font-size:13px;">%s</p>' % escape(section.subtitle),
         ]
+        if section.subtitle:
+            pieces.append('<p style="margin:0 0 14px;color:#6b7280;font-size:13px;">%s</p>' % escape(section.subtitle))
         if section.commentary:
             pieces.append(
                 '<section style="margin:0 0 18px;padding:14px;background:#fff7ed;border:1px solid #fed7aa;'
@@ -404,10 +410,7 @@ class ColumnDigestHTMLRenderer:
             '<p style="margin:0 0 8px;color:#374151;">%s</p>' % escape(item.summary),
         ]
         if item.significance:
-            pieces.append(
-                '<p style="margin:0 0 10px;color:#4b5563;"><strong>为什么重要：</strong>%s</p>'
-                % escape(item.significance)
-            )
+            pieces.append('<p style="margin:0 0 10px;color:#4b5563;">%s</p>' % escape(item.significance))
         if item.source_label:
             source_text = "来源：%s" % escape(item.source_label)
             if item.source_links:
@@ -433,9 +436,9 @@ class ColumnDigestHTMLRenderer:
 
 def _section_specs():
     return (
-        ("ai", "🤖 一、AI", "硅基的狂欢"),
-        ("money", "💰 二、金钱", "印钞机与游乐场"),
-        ("carbon", "🧬 三、碳基生物观察", "我的碎碎念"),
+        ("ai", "🤖 一、AI", ""),
+        ("money", "💰 二、金钱", ""),
+        ("carbon", "🧬 三、碳基生物碎碎念", ""),
     )
 
 

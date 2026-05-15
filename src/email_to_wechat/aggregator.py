@@ -112,7 +112,7 @@ class CandidateAggregator:
             if section == "money":
                 primary = [candidate for candidate in section_candidates if candidate.content_type != "market_snapshot"]
                 market_context = [candidate for candidate in section_candidates if candidate.content_type == "market_snapshot"]
-                section_candidates = primary[:quota] + market_context[:4]
+                section_candidates = market_context[:4] + primary[:quota]
             else:
                 section_candidates = section_candidates[:quota]
             for candidate in section_candidates:

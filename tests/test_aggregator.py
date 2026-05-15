@@ -43,7 +43,7 @@ class CandidateAggregatorTests(unittest.TestCase):
         candidates = [
             SourceCandidate("github_ai", "Huge generic repo", "AI", "https://example.com/generic", datetime(2026, 5, 12), 5000, "ai", section_hint="ai"),
             SourceCandidate("github_ai", "Second AI repo", "AI", "https://example.com/ai2", datetime(2026, 5, 12), 2000, "ai", section_hint="ai"),
-            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 12), 30, "money", section_hint="money"),
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 12), 30, "money", section_hint="money", content_type="market_snapshot"),
             SourceCandidate("knowledge_cards", "What is yield curve", "macro lesson", "", datetime(2026, 5, 12), 8, "money", section_hint="money", evergreen=True),
         ]
 
@@ -77,7 +77,7 @@ class CandidateAggregatorTests(unittest.TestCase):
             date_to=date(2026, 5, 14),
         )
 
-        self.assertEqual([item.title for item in result], ["Yield curve", "NASDAQ snapshot"])
+        self.assertEqual([item.title for item in result], ["NASDAQ snapshot", "Yield curve"])
         self.assertEqual(aggregator.last_dedupe_report, [])
 
 

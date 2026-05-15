@@ -113,7 +113,7 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(user_payload["market_context"][0]["title"], "Market")
         self.assertEqual(user_payload["knowledge_context"][0]["title"], "Knowledge")
         self.assertEqual(user_payload["news_candidates"], [])
-        self.assertIn("market_snapshot items only as background data", system_prompt)
+        self.assertIn("first item must be a neutral market thermometer", system_prompt)
         self.assertIn("real person's daily note", system_prompt)
 
     def test_model_response_ignores_non_dict_sections(self):
@@ -192,9 +192,9 @@ class ColumnDigestTests(unittest.TestCase):
             date=None,
             intro="今天继续观察。",
             sections=[
-                ColumnSection("ai", "🤖 一、AI", "硅基的狂欢", [ColumnItem("标题", "摘要", "意义", ["https://example.com"], "Hacker News")]),
-                ColumnSection("money", "💰 二、金钱", "印钞机与游乐场", []),
-                ColumnSection("carbon", "🧬 三、碳基生物观察", "我的碎碎念", [], "评论"),
+                ColumnSection("ai", "🤖 一、AI", "", [ColumnItem("标题", "摘要", "意义", ["https://example.com"], "Hacker News")]),
+                ColumnSection("money", "💰 二、金钱", "", []),
+                ColumnSection("carbon", "🧬 三、碳基生物碎碎念", "", [], "评论"),
             ],
             source="tldr",
             original_message_id="m1",
@@ -204,7 +204,12 @@ class ColumnDigestTests(unittest.TestCase):
 
         self.assertIn("🤖 一、AI", html)
         self.assertIn("💰 二、金钱", html)
-        self.assertIn("🧬 三、碳基生物观察", html)
+        self.assertIn("🧬 三、碳基生物碎碎念", html)
+        self.assertNotIn("硅基的狂欢", html)
+        self.assertNotIn("印钞机与游乐场", html)
+        self.assertNotIn("我的碎碎念", html)
+        self.assertNotIn("为什么重要：", html)
+        self.assertIn("意义", html)
         self.assertIn("来源：Hacker News", html)
         self.assertIn("来源1", html)
         self.assertIn('href="https://example.com"', html)
@@ -233,6 +238,39 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertNotIn("TLDR 候选条目", html)
         self.assertIn("来源：Hacker News", html)
         self.assertIn("来源1", html)
+
+    def test_fallback_money_section_puts_market_snapshot_first(self):
+        config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
+        digest = ColumnDigestGenerator(config).generate_from_sources(
+            [
+                SourceCandidate(
+                    "money_news",
+                    "AI startup raises funding",
+                    "Startup financing news.",
+                    "https://example.com/funding",
+                    datetime(2026, 5, 17),
+                    80,
+                    "money",
+                    section_hint="money",
+                ),
+                SourceCandidate(
+                    "money_market",
+                    "NASDAQ snapshot",
+                    "QQQ latest close.",
+                    "https://example.com/qqq",
+                    datetime(2026, 5, 17),
+                    30,
+                    "money",
+                    section_hint="money",
+                    content_type="market_snapshot",
+                ),
+            ],
+            issue="2026-05-18",
+            date_from=date(2026, 5, 15),
+            date_to=date(2026, 5, 18),
+        )
+
+        self.assertEqual(digest.sections[1].items[0].title, "NASDAQ snapshot")
 
     def test_generate_from_sources_uses_issue_and_source_links(self):
         config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
