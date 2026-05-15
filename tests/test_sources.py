@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 from datetime import date
 from unittest.mock import Mock, patch
@@ -116,6 +118,38 @@ class SourceTests(unittest.TestCase):
 
         self.assertTrue(any(item.section_hint == "money" and item.evergreen for item in candidates))
         self.assertTrue(any(item.section_hint == "ai" and item.evergreen for item in candidates))
+        self.assertTrue(all(item.published_at is None for item in candidates))
+
+    def test_knowledge_cards_load_from_json_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "knowledge_cards.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    [
+                        {
+                            "id": "money:test-card",
+                            "section": "money",
+                            "title": "测试知识卡",
+                            "summary": "解释一个金融概念。",
+                            "tags": ["macro"],
+                            "source_type": "book",
+                            "source_title": "Test Book",
+                            "author_or_creator": "Test Author",
+                            "source_year": "2026",
+                            "quote": "short quote",
+                            "note": "用于测试。",
+                            "weight": 9.5,
+                        }
+                    ],
+                    handle,
+                )
+
+            candidates = KnowledgeCardSource(path).fetch(limit=10)
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].metadata["stable_key"], "knowledge:money:test-card")
+        self.assertEqual(candidates[0].score, 9.5)
+        self.assertIn("出处：Test Book，Test Author，2026", candidates[0].summary)
 
     def test_rss_source_parses_atom_feed(self):
         xml = """<?xml version="1.0"?>

@@ -134,6 +134,8 @@ class CandidateAggregator:
 
     @staticmethod
     def _in_window(candidate: SourceCandidate, date_from: Optional[date], date_to: Optional[date]) -> bool:
+        if candidate.content_type in {"knowledge", "market_snapshot"} or candidate.evergreen:
+            return True
         if not candidate.published_at or not (date_from or date_to):
             return True
         published = candidate.published_at

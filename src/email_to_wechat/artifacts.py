@@ -56,9 +56,9 @@ class RunArtifactWriter:
         market_items = [
             item
             for item in raw_list
-            if item.section_hint == "money" and ("market" in item.topic_tags or item.source in {"money_market", "coingecko"})
+            if item.content_type == "market_snapshot" or item.source in {"money_market", "coingecko"}
         ]
-        knowledge_items = [item for item in raw_list if item.evergreen or item.source == "knowledge_cards"]
+        knowledge_items = [item for item in selected_list if item.content_type == "knowledge" or item.evergreen or item.source == "knowledge_cards"]
         dedupe_list = list(dedupe_report or [])
         self._write_json(
             run_dir,

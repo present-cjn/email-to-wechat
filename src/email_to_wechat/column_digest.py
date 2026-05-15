@@ -218,7 +218,7 @@ class ColumnDigestGenerator:
             "candidates": candidates[:36],
             "market_context": [item for item in candidates if item.get("content_type") == "market_snapshot"][:12],
             "knowledge_context": [item for item in candidates if item.get("content_type") == "knowledge"][:6],
-            "news_candidates": [item for item in candidates if item.get("content_type") not in {"market_snapshot"}][:30],
+            "news_candidates": [item for item in candidates if item.get("content_type") not in {"market_snapshot", "knowledge"}][:30],
             "sections": [
                 {"key": "ai", "title": "AI", "quota": "2-3"},
                 {"key": "money", "title": "金钱", "quota": "1-2"},
@@ -243,12 +243,13 @@ class ColumnDigestGenerator:
                         "funding, acquisitions, revenue, product pricing, macroeconomics, financial markets, asset snapshots, economics, or business model shifts. "
                         "For the Money section, use market_snapshot items only as background data. Prefer news facts first, then attach market data. "
                         "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
-                        "Carbon section: no items; write a 150-300 Chinese-character personal note based on the first two sections. "
+                        "Carbon section: no items; write a required 150-300 Chinese-character commentary field based on the first two sections. "
                         "It should feel like a real person's daily note: relaxed, observant, slightly witty, and easy to edit by a human. "
                         "It may connect the dots, complain lightly, or mention learning takeaways, but must not invent facts, chase hot takes, or be vulgar. "
                         "Each news item must include title, summary, significance, source_indexes. "
                         "For each item, write in Chinese and cover: what happened, why it matters, and how readers should read the signal. "
                         "Evergreen knowledge cards are not news; use them only as learning context when they help explain the current signals. "
+                        "News candidates are the main dish; knowledge cards are explanatory background. "
                         "Do not translate mechanically. Readers must understand the news without opening links. "
                         "Source indexes are 0-based candidate indexes."
                     ),
@@ -304,6 +305,8 @@ class ColumnDigestGenerator:
             )
         if not sections[0].items and not sections[1].items:
             raise TranslationError("column digest response did not include news items")
+        if len(sections) >= 3 and sections[2].key == "carbon" and not sections[2].commentary.strip():
+            sections[2].commentary = _carbon_commentary(sections)
         return ColumnDigest(
             title=parsed.get("title") or self._default_title(article),
             issue=parsed.get("issue") or self._issue(article),
@@ -406,10 +409,24 @@ class ColumnDigestHTMLRenderer:
                 % escape(item.significance)
             )
         if item.source_label:
-            pieces.append(
-                '<p style="margin:0;color:#6b7280;font-size:13px;">来源：%s</p>'
-                % escape(item.source_label)
-            )
+            source_text = "来源：%s" % escape(item.source_label)
+            if item.source_links:
+                links = []
+                for link_index, link in enumerate(item.source_links, start=1):
+                    links.append(
+                        '<a href="%s" style="color:#2563eb;text-decoration:none;">来源%s</a>'
+                        % (escape(link, quote=True), link_index)
+                    )
+                source_text = "%s  %s" % (source_text, "  ".join(links))
+            pieces.append('<p style="margin:0;color:#6b7280;font-size:13px;">%s</p>' % source_text)
+        elif item.source_links:
+            links = []
+            for link_index, link in enumerate(item.source_links, start=1):
+                links.append(
+                    '<a href="%s" style="color:#2563eb;text-decoration:none;">来源%s</a>'
+                    % (escape(link, quote=True), link_index)
+                )
+            pieces.append('<p style="margin:0;color:#6b7280;font-size:13px;">%s</p>' % "  ".join(links))
         pieces.append("</section>")
         return "\n".join(pieces)
 
@@ -431,6 +448,18 @@ def _fallback_item(candidate: Dict[str, Any]) -> ColumnItem:
         source_links=candidate["links"],
         source_label=source_label,
     )
+
+
+def _carbon_commentary(sections: List[ColumnSection]) -> str:
+    ai_titles = [item.title for item in sections[0].items[:2]] if sections else []
+    money_titles = [item.title for item in sections[1].items[:1]] if len(sections) > 1 else []
+    ai_text = "、".join(ai_titles) or "AI 工具继续往实际工作里钻"
+    money_text = "、".join(money_titles) or "钱还在给技术进步标价"
+    return (
+        "今天这几条放在一起看，感觉很像普通人的学习日常：%s，%s。"
+        "一边是工具越来越会干活，一边是成本、价格和商业模式提醒我们别只看演示。"
+        "我会先把它们当成路标，而不是结论：少一点追热点，多一点观察谁真的改变了工作流。"
+    ) % (ai_text, money_text)
 
 
 def _source_label(source: str) -> str:

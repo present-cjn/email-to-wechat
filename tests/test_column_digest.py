@@ -112,6 +112,7 @@ class ColumnDigestTests(unittest.TestCase):
 
         self.assertEqual(user_payload["market_context"][0]["title"], "Market")
         self.assertEqual(user_payload["knowledge_context"][0]["title"], "Knowledge")
+        self.assertEqual(user_payload["news_candidates"], [])
         self.assertIn("market_snapshot items only as background data", system_prompt)
         self.assertIn("real person's daily note", system_prompt)
 
@@ -149,6 +150,41 @@ class ColumnDigestTests(unittest.TestCase):
 
         self.assertEqual(digest.sections[0].items[0].title, "AI Agent 更新")
 
+    def test_model_response_adds_carbon_commentary_when_missing(self):
+        config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
+        generated = {
+            "title": "AI、金钱与碳基生物｜测试期",
+            "issue": "测试期",
+            "intro": "今天继续观察。",
+            "sections": [
+                {
+                    "key": "ai",
+                    "items": [
+                        {
+                            "title": "AI 工具更新",
+                            "summary": "新的工具进入工作流。",
+                            "significance": "AI 正在改变生产方式。",
+                            "source_indexes": [0],
+                        }
+                    ],
+                },
+                {"key": "money", "items": []},
+                {"key": "carbon", "items": []},
+            ],
+        }
+        response = Mock()
+        response.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": json.dumps(generated, ensure_ascii=False)}}]}
+        ).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with patch("urllib.request.urlopen", return_value=response):
+            digest = ColumnDigestGenerator(config).generate(sample_article())
+
+        self.assertIn("AI 工具更新", digest.sections[2].commentary)
+        self.assertIn("AI 工具更新", ColumnDigestHTMLRenderer().render(digest))
+
     def test_renderer_contains_brand_sections(self):
         digest = ColumnDigest(
             title="AI、金钱与碳基生物｜测试期",
@@ -170,8 +206,8 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertIn("💰 二、金钱", html)
         self.assertIn("🧬 三、碳基生物观察", html)
         self.assertIn("来源：Hacker News", html)
-        self.assertNotIn("来源1", html)
-        self.assertNotIn("href=", html)
+        self.assertIn("来源1", html)
+        self.assertIn('href="https://example.com"', html)
 
     def test_fallback_uses_multi_source_draft_copy(self):
         config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")
@@ -196,7 +232,7 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertIn("模型生成未成功", digest.intro)
         self.assertNotIn("TLDR 候选条目", html)
         self.assertIn("来源：Hacker News", html)
-        self.assertNotIn("来源1", html)
+        self.assertIn("来源1", html)
 
     def test_generate_from_sources_uses_issue_and_source_links(self):
         config = OpenAIConfig("https://api.example.com/v1", "", "model", False, "zh-CN")

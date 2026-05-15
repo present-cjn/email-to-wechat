@@ -64,6 +64,22 @@ class CandidateAggregatorTests(unittest.TestCase):
         self.assertEqual([item.title for item in result], ["NASDAQ snapshot"])
         self.assertEqual(aggregator.last_dedupe_report[0]["reason"], "used_key")
 
+    def test_keeps_knowledge_and_market_context_outside_news_window(self):
+        candidates = [
+            SourceCandidate("knowledge_cards", "Yield curve", "macro", "", datetime(2026, 5, 15), 8, "money", metadata={"stable_key": "knowledge:yield_curve"}, section_hint="money", evergreen=True, content_type="knowledge"),
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 15), 30, "money", section_hint="money", content_type="market_snapshot"),
+        ]
+
+        aggregator = CandidateAggregator(section_quotas={"ai": 0, "money": 2, "other": 0})
+        result = aggregator.aggregate(
+            candidates,
+            date_from=date(2026, 5, 11),
+            date_to=date(2026, 5, 14),
+        )
+
+        self.assertEqual([item.title for item in result], ["Yield curve", "NASDAQ snapshot"])
+        self.assertEqual(aggregator.last_dedupe_report, [])
+
 
 if __name__ == "__main__":
     unittest.main()

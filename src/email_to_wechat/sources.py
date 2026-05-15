@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 import socket
 import urllib.error
@@ -31,7 +32,11 @@ AI_KEYWORDS = (
     "machine learning",
 )
 
-KNOWLEDGE_CARDS = (
+DEFAULT_KNOWLEDGE_BASE_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "data", "knowledge_cards.json")
+)
+
+FALLBACK_KNOWLEDGE_CARDS = (
     {
         "key": "money:nasdaq-risk-temperature",
         "section": "money",
@@ -331,28 +336,60 @@ class MarketSnapshotSource(BaseSource):
 class KnowledgeCardSource(BaseSource):
     name = "knowledge_cards"
 
+    def __init__(self, path: str = None) -> None:
+        self.path = path or DEFAULT_KNOWLEDGE_BASE_PATH
+
     def fetch(self, date_from: Optional[date] = None, date_to: Optional[date] = None, limit: int = 20) -> List[SourceCandidate]:
         candidates = []
-        for card in KNOWLEDGE_CARDS[:limit]:
+        cards = self._load_cards()
+        for card in cards[:limit]:
             section = card["section"]
+            stable_id = card.get("id") or card.get("key") or _knowledge_card_key(card)
+            metadata = {
+                "stable_key": "knowledge:%s" % stable_id,
+                "knowledge_id": stable_id,
+                "source_type": card.get("source_type", ""),
+                "source_title": card.get("source_title", ""),
+                "author_or_creator": card.get("author_or_creator", ""),
+                "source_year": str(card.get("source_year", "")),
+            }
+            summary = _knowledge_card_summary(card)
             candidates.append(
                 SourceCandidate(
                     source=self.name,
                     title=card["title"],
-                    summary=card["summary"],
+                    summary=summary,
                     url="",
-                    published_at=datetime.now(timezone.utc),
-                    score=8.0,
+                    published_at=None,
+                    score=float(card.get("weight", 8.0)),
                     category_hint=section,
                     section_hint=section,
-                    topic_tags=card["tags"],
+                    topic_tags=card.get("tags", []),
                     evergreen=True,
                     source_quality=0.8,
-                    metadata={"stable_key": "knowledge:%s" % card["key"]},
+                    metadata=metadata,
                     content_type="knowledge",
                 )
             )
         return candidates
+
+    def _load_cards(self) -> List[dict]:
+        if not os.path.exists(self.path):
+            LOGGER.warning("knowledge base file missing path=%s; using fallback cards", self.path)
+            return list(FALLBACK_KNOWLEDGE_CARDS)
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, json.JSONDecodeError) as exc:
+            LOGGER.warning("knowledge base file unreadable path=%s error=%s; using fallback cards", self.path, exc)
+            return list(FALLBACK_KNOWLEDGE_CARDS)
+        if not isinstance(data, list):
+            LOGGER.warning("knowledge base file must contain a JSON list path=%s; using fallback cards", self.path)
+            return list(FALLBACK_KNOWLEDGE_CARDS)
+        cards = [card for card in data if _valid_knowledge_card(card)]
+        if len(cards) < len(data):
+            LOGGER.warning("knowledge base skipped invalid cards path=%s skipped=%d", self.path, len(data) - len(cards))
+        return cards or list(FALLBACK_KNOWLEDGE_CARDS)
 
 
 class RSSSource(BaseSource):
@@ -509,6 +546,36 @@ def _contains_any(text: str, needles) -> bool:
         if needle in lowered:
             return True
     return False
+
+
+def _valid_knowledge_card(card) -> bool:
+    if not isinstance(card, dict):
+        return False
+    for key in ("section", "title", "summary"):
+        if not str(card.get(key, "")).strip():
+            return False
+    return card.get("section") in {"ai", "money", "other", "carbon"}
+
+
+def _knowledge_card_key(card: dict) -> str:
+    return "%s:%s" % (card.get("section", "other"), re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "-", card.get("title", "").lower()).strip("-"))
+
+
+def _knowledge_card_summary(card: dict) -> str:
+    parts = [str(card.get("summary", "")).strip()]
+    quote = str(card.get("quote", "")).strip()
+    if quote:
+        parts.append("参考短句：%s" % quote)
+    note = str(card.get("note", "")).strip()
+    if note:
+        parts.append("使用提示：%s" % note)
+    source_title = str(card.get("source_title", "")).strip()
+    if source_title:
+        author = str(card.get("author_or_creator", "")).strip()
+        year = str(card.get("source_year", "")).strip()
+        source_bits = [bit for bit in (source_title, author, year) if bit]
+        parts.append("出处：%s" % "，".join(source_bits))
+    return " ".join(part for part in parts if part)
 
 
 def _market_label(symbol: str) -> str:
