@@ -110,8 +110,13 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(len(candidates), 2)
         self.assertEqual(candidates[0].section_hint, "money")
         self.assertIn("纳指100ETF", candidates[0].title)
+        self.assertEqual(candidates[0].metadata["label"], "纳指100ETF(QQQ)")
+        self.assertEqual(candidates[0].metadata["price"], "101")
+        self.assertIn("相对开盘约变化", candidates[0].metadata["change_text"])
         self.assertEqual(candidates[1].source, "coingecko")
         self.assertIn("Web3", candidates[1].summary)
+        self.assertEqual(candidates[1].metadata["label"], "BITCOIN")
+        self.assertEqual(candidates[1].metadata["price"], "65000")
 
     def test_knowledge_cards_create_evergreen_money_and_ai_candidates(self):
         candidates = KnowledgeCardSource().fetch(limit=10)

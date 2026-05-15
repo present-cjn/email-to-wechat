@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass(frozen=True)
@@ -81,6 +81,8 @@ class ColumnItem:
     significance: str
     source_links: List[str] = field(default_factory=list)
     source_label: str = ""
+    content_type: str = "news"
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

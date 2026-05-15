@@ -242,7 +242,7 @@ class ColumnDigestGenerator:
                         "Money section: the first item must be a neutral market thermometer based on market_context when market_context exists; "
                         "then write 1-2 items about Web3, markets, AI commercialization, chips, platform strategy, funding, acquisitions, "
                         "revenue, product pricing, macroeconomics, financial markets, economics, or business model shifts. "
-                        "For the market thermometer, report the data plainly and do not infer causes. "
+                        "For the market thermometer, report the data plainly and do not infer causes; the renderer will format market data as a list. "
                         "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
                         "Carbon section: no items; write a required 150-300 Chinese-character commentary field based on the first two sections. "
                         "It should feel like a real person's daily note: relaxed, observant, slightly witty, and easy to edit by a human. "
@@ -282,10 +282,14 @@ class ColumnDigestGenerator:
             for raw_item in raw_section.get("items", []):
                 links = []
                 source_labels = []
+                source_candidates = []
                 for index in raw_item.get("source_indexes", []):
                     if isinstance(index, int) and 0 <= index < len(candidates):
-                        links.extend(candidates[index].get("links", []))
-                        source_labels.append(candidates[index].get("source_label") or candidates[index].get("source", ""))
+                        candidate = candidates[index]
+                        source_candidates.append(candidate)
+                        links.extend(candidate.get("links", []))
+                        source_labels.append(candidate.get("source_label") or candidate.get("source", ""))
+                content_type = _item_content_type(raw_item, source_candidates)
                 items.append(
                     ColumnItem(
                         title=raw_item.get("title", "科技动态"),
@@ -293,6 +297,8 @@ class ColumnDigestGenerator:
                         significance=raw_item.get("significance", ""),
                         source_links=_dedupe_links(links),
                         source_label=_dedupe_source_labels(source_labels),
+                        content_type=content_type,
+                        metadata=_item_metadata(content_type, source_candidates),
                     )
                 )
             sections.append(
@@ -394,10 +400,69 @@ class ColumnDigestHTMLRenderer:
                 'border-radius:6px;color:#7c2d12;"><p style="margin:0;">%s</p></section>'
                 % escape(section.commentary)
             )
-        for index, item in enumerate(section.items, start=1):
-            pieces.append(self._render_item(index, item))
+        if section.key == "money":
+            market_items = []
+            rest_items = []
+            for item in section.items:
+                if item.content_type == "market_snapshot" and not rest_items:
+                    market_items.append(item)
+                else:
+                    rest_items.append(item)
+            next_index = 1
+            if market_items:
+                pieces.append(self._render_market_thermometer(next_index, market_items))
+                next_index += 1
+            for index, item in enumerate(rest_items, start=next_index):
+                pieces.append(self._render_item(index, item))
+        else:
+            for index, item in enumerate(section.items, start=1):
+                pieces.append(self._render_item(index, item))
         if not section.items and not section.commentary:
             pieces.append('<p style="margin:0 0 12px;color:#6b7280;">今日暂无高价值信号。</p>')
+        pieces.append("</section>")
+        return "\n".join(pieces)
+
+    def _render_market_thermometer(self, index: int, items: List[ColumnItem]) -> str:
+        rows = []
+        links = []
+        seen_links = set()
+        for item in items:
+            market_rows = item.metadata.get("market_items") or [_market_row_from_column_item(item)]
+            for row in market_rows:
+                rows.append(row)
+            for link in item.source_links:
+                if link and link not in seen_links:
+                    links.append(link)
+                    seen_links.add(link)
+        pieces = [
+            '<section style="margin:0 0 18px;padding:14px 14px 12px;background:#f8fafc;'
+            'border:1px solid #d1d5db;border-radius:6px;">',
+            '<p style="margin:0 0 10px;font-weight:700;color:#111827;">'
+            '<span style="color:#111827;">%02d.</span> 市场温度计</p>' % index,
+        ]
+        for row in rows:
+            pieces.append(
+                '<section style="margin:0 0 8px;padding:8px 10px;background:#ffffff;border:1px solid #e5e7eb;'
+                'border-radius:4px;">'
+                '<p style="margin:0;font-weight:700;color:#111827;">%s</p>'
+                '<p style="margin:2px 0 0;color:#374151;">%s</p>'
+                '<p style="margin:2px 0 0;color:#6b7280;font-size:13px;">%s</p>'
+                '</section>'
+                % (
+                    escape(str(row.get("label") or row.get("title") or "市场数据")),
+                    escape(str(row.get("price") or row.get("summary") or "")),
+                    escape(str(row.get("change_text") or "仅作市场温度观察，不构成投资建议。")),
+                )
+            )
+        pieces.append('<p style="margin:8px 0 0;color:#6b7280;font-size:13px;">仅作市场温度观察，不构成投资建议。</p>')
+        if links:
+            rendered_links = []
+            for link_index, link in enumerate(links, start=1):
+                rendered_links.append(
+                    '<a href="%s" style="color:#2563eb;text-decoration:none;">来源%s</a>'
+                    % (escape(link, quote=True), link_index)
+                )
+            pieces.append('<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">%s</p>' % "  ".join(rendered_links))
         pieces.append("</section>")
         return "\n".join(pieces)
 
@@ -444,13 +509,50 @@ def _section_specs():
 
 def _fallback_item(candidate: Dict[str, Any]) -> ColumnItem:
     source_label = candidate.get("source_label") or _source_label(candidate.get("source") or candidate.get("category", ""))
+    content_type = candidate.get("content_type", "news")
     return ColumnItem(
         title=candidate["title"] or "科技动态",
         summary=candidate["summary"],
         significance="这是候选源里的原始信号，还没有被模型改写成正式中文栏目。",
         source_links=candidate["links"],
         source_label=source_label,
+        content_type=content_type,
+        metadata=_item_metadata(content_type, [candidate]),
     )
+
+
+def _item_content_type(raw_item: Dict[str, Any], source_candidates: List[Dict[str, Any]]) -> str:
+    if raw_item.get("content_type"):
+        return raw_item["content_type"]
+    if source_candidates and all(candidate.get("content_type") == "market_snapshot" for candidate in source_candidates):
+        return "market_snapshot"
+    return "news"
+
+
+def _item_metadata(content_type: str, source_candidates: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if content_type != "market_snapshot":
+        return {}
+    rows = [_market_row_from_candidate(candidate) for candidate in source_candidates if candidate.get("content_type") == "market_snapshot"]
+    return {"market_items": rows} if rows else {}
+
+
+def _market_row_from_candidate(candidate: Dict[str, Any]) -> Dict[str, str]:
+    metadata = candidate.get("metadata") or {}
+    return {
+        "label": str(metadata.get("label") or candidate.get("title") or "市场数据"),
+        "price": str(metadata.get("price") or metadata.get("close") or metadata.get("price_usd") or candidate.get("summary") or ""),
+        "change_text": str(metadata.get("change_text") or "仅作市场温度观察，不构成投资建议。"),
+        "title": str(candidate.get("title") or ""),
+    }
+
+
+def _market_row_from_column_item(item: ColumnItem) -> Dict[str, str]:
+    return {
+        "label": item.title,
+        "price": item.summary,
+        "change_text": item.significance or "仅作市场温度观察，不构成投资建议。",
+        "title": item.title,
+    }
 
 
 def _carbon_commentary(sections: List[ColumnSection]) -> str:
