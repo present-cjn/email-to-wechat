@@ -36,7 +36,7 @@ MONEY_TOPIC_RULES = (
     ("macro", ("fed", "federal reserve", "rate", "rates", "inflation", "cpi", "ppi", "jobs", "employment", "payroll", "gdp", "pmi", "central bank", "treasury", "yield", "bond", "bonds", "recession", "tariff")),
     ("market_news", ("stocks", "stock market", "nasdaq", "s&p", "dow", "gold", "oil", "dollar", "yen", "yuan", "market", "markets", "equities", "commodities", "volatility")),
     ("company_finance", ("funding", "raises", "raised", "ipo", "acquisition", "acquires", "merger", "earnings", "revenue", "profit", "valuation", "layoffs", "bankruptcy", "buyback", "capex")),
-    ("web3", ("bitcoin", "btc", "ethereum", "eth", "crypto", "stablecoin", "token", "defi", "coinbase", "binance", "etf")),
+    ("web3", ("bitcoin", "btc", "ethereum", "eth", "crypto", "stablecoin", "token", "defi", "coinbase", "binance")),
 )
 
 AI_BUSINESS_MONEY_TERMS = (

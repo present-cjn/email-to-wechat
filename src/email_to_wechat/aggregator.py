@@ -114,6 +114,7 @@ class CandidateAggregator:
             if section == "money":
                 primary = [candidate for candidate in section_candidates if candidate.content_type not in {"market_snapshot", "knowledge"}]
                 market_context = [candidate for candidate in section_candidates if candidate.content_type == "market_snapshot"]
+                market_context = sorted(market_context, key=_market_priority)
                 knowledge_context = [candidate for candidate in section_candidates if candidate.content_type == "knowledge" or candidate.evergreen]
                 money_news = [candidate for candidate in primary if self._is_true_money_candidate(candidate)]
                 for candidate in primary:
@@ -264,6 +265,37 @@ def _money_topic_tags(candidate: SourceCandidate) -> List[str]:
         if tag and tag not in result:
             result.append(tag)
     return result
+
+
+def _market_priority(candidate: SourceCandidate):
+    value = " ".join(
+        str(part or "").lower()
+        for part in (
+            candidate.metadata.get("symbol_or_coin"),
+            candidate.metadata.get("symbol"),
+            candidate.metadata.get("coin_id"),
+            candidate.metadata.get("label"),
+            candidate.title,
+        )
+    )
+    priorities = (
+        ("qqq", 0),
+        ("spy", 1),
+        ("smh", 2),
+        ("gld", 3),
+        ("ashr", 4),
+        ("bitcoin", 5),
+        ("btc", 5),
+        ("uso", 6),
+        ("kweb", 7),
+        ("uup", 8),
+        ("ethereum", 9),
+        ("eth", 9),
+    )
+    for token, priority in priorities:
+        if token in value:
+            return priority
+    return 99
 
 
 def candidates_to_model_payload(candidates: List[SourceCandidate]) -> List[Dict[str, object]]:

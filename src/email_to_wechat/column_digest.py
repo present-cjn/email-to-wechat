@@ -243,7 +243,8 @@ class ColumnDigestGenerator:
                         "then write 1-2 items from explicit Money candidates about macroeconomics, financial markets, company finance, "
                         "funding, IPOs, acquisitions, earnings, revenue, profit, valuation, Web3, chips capex, or business model shifts. "
                         "Do not repackage generic AI tools, GitHub projects, or agent engineering news as Money items unless the source candidate clearly discusses funding, revenue, pricing, profit, acquisition, earnings, capex, or valuation. "
-                        "For the market thermometer, report the data plainly and do not infer causes; the renderer will format market data as a list. "
+                        "For the market thermometer, report the data plainly and do not infer causes; the renderer will format market data as a compact table. "
+                        "Write the market thermometer only once. The second Money item must be non-market news or a money knowledge card. "
                         "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
                         "Carbon section: no items; write a required 150-300 Chinese-character commentary field based on the first two sections. "
                         "It should feel like a real person's daily note: relaxed, observant, slightly witty, and easy to edit by a human. "
@@ -313,6 +314,7 @@ class ColumnDigestGenerator:
             )
         if not sections[0].items and not sections[1].items:
             raise TranslationError("column digest response did not include news items")
+        _ensure_money_followup(sections, candidates)
         if len(sections) >= 3 and sections[2].key == "carbon" and not sections[2].commentary.strip():
             sections[2].commentary = _carbon_commentary(sections)
         return ColumnDigest(
@@ -402,13 +404,8 @@ class ColumnDigestHTMLRenderer:
                 % escape(section.commentary)
             )
         if section.key == "money":
-            market_items = []
-            rest_items = []
-            for item in section.items:
-                if item.content_type == "market_snapshot" and not rest_items:
-                    market_items.append(item)
-                else:
-                    rest_items.append(item)
+            market_items = [item for item in section.items if item.content_type == "market_snapshot"]
+            rest_items = [item for item in section.items if item.content_type != "market_snapshot"]
             next_index = 1
             if market_items:
                 pieces.append(self._render_market_thermometer(next_index, market_items))
@@ -425,45 +422,41 @@ class ColumnDigestHTMLRenderer:
 
     def _render_market_thermometer(self, index: int, items: List[ColumnItem]) -> str:
         rows = []
-        links = []
-        seen_links = set()
+        seen_rows = set()
+        source_labels = []
         for item in items:
             market_rows = item.metadata.get("market_items") or [_market_row_from_column_item(item)]
             for row in market_rows:
-                rows.append(row)
-            for link in item.source_links:
-                if link and link not in seen_links:
-                    links.append(link)
-                    seen_links.add(link)
+                key = str(row.get("label") or row.get("title") or "")
+                if key and key not in seen_rows:
+                    rows.append(row)
+                    seen_rows.add(key)
+            if item.source_label:
+                for label in item.source_label.split(" / "):
+                    if label and label not in source_labels:
+                        source_labels.append(label)
+        core_rows, extra_rows = _split_market_rows(rows)
         pieces = [
             '<section style="margin:0 0 18px;padding:14px 14px 12px;background:#f8fafc;'
             'border:1px solid #d1d5db;border-radius:6px;">',
             '<p style="margin:0 0 10px;font-weight:700;color:#111827;">'
             '<span style="color:#111827;">%02d.</span> 市场温度计</p>' % index,
+            '<table style="width:100%;border-collapse:separate;border-spacing:0 8px;">',
         ]
-        for row in rows:
+        for left, right in _pairs(core_rows):
+            pieces.append("<tr>%s%s</tr>" % (_render_market_cell(left), _render_market_cell(right)))
+        pieces.append("</table>")
+        if extra_rows:
             pieces.append(
-                '<section style="margin:0 0 8px;padding:8px 10px;background:#ffffff;border:1px solid #e5e7eb;'
-                'border-radius:4px;">'
-                '<p style="margin:0;font-weight:700;color:#111827;">%s</p>'
-                '<p style="margin:2px 0 0;color:#374151;">%s</p>'
-                '<p style="margin:2px 0 0;color:#6b7280;font-size:13px;">%s</p>'
-                '</section>'
-                % (
-                    escape(str(row.get("label") or row.get("title") or "市场数据")),
-                    escape(str(row.get("price") or row.get("summary") or "")),
-                    escape(str(row.get("change_text") or "仅作市场温度观察，不构成投资建议。")),
-                )
+                '<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">补充观察：%s</p>'
+                % escape("；".join(_compact_market_row(row) for row in extra_rows))
             )
         pieces.append('<p style="margin:8px 0 0;color:#6b7280;font-size:13px;">仅作市场温度观察，不构成投资建议。</p>')
-        if links:
-            rendered_links = []
-            for link_index, link in enumerate(links, start=1):
-                rendered_links.append(
-                    '<a href="%s" style="color:#2563eb;text-decoration:none;">来源%s</a>'
-                    % (escape(link, quote=True), link_index)
-                )
-            pieces.append('<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">%s</p>' % "  ".join(rendered_links))
+        if source_labels:
+            pieces.append(
+                '<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">数据来源：%s</p>'
+                % escape(" / ".join(source_labels))
+            )
         pieces.append("</section>")
         return "\n".join(pieces)
 
@@ -522,6 +515,36 @@ def _fallback_item(candidate: Dict[str, Any]) -> ColumnItem:
     )
 
 
+def _ensure_money_followup(sections: List[ColumnSection], candidates: List[Dict[str, Any]]) -> None:
+    money_section = None
+    for section in sections:
+        if section.key == "money":
+            money_section = section
+            break
+    if not money_section:
+        return
+    if any(item.content_type != "market_snapshot" for item in money_section.items):
+        return
+    followup = _first_money_followup_candidate(candidates)
+    if followup:
+        money_section.items.append(_fallback_item(followup))
+
+
+def _first_money_followup_candidate(candidates: List[Dict[str, Any]]) -> Dict[str, Any]:
+    for preferred_type in ("news", "knowledge"):
+        for candidate in candidates:
+            if candidate.get("bucket") != "money":
+                continue
+            if candidate.get("content_type") == "market_snapshot":
+                continue
+            if preferred_type == "news" and candidate.get("content_type") == "knowledge":
+                continue
+            if preferred_type == "knowledge" and candidate.get("content_type") != "knowledge":
+                continue
+            return candidate
+    return {}
+
+
 def _item_content_type(raw_item: Dict[str, Any], source_candidates: List[Dict[str, Any]]) -> str:
     if raw_item.get("content_type"):
         return raw_item["content_type"]
@@ -544,6 +567,7 @@ def _market_row_from_candidate(candidate: Dict[str, Any]) -> Dict[str, str]:
         "price": str(metadata.get("price") or metadata.get("close") or metadata.get("price_usd") or candidate.get("summary") or ""),
         "change_text": str(metadata.get("change_text") or "仅作市场温度观察，不构成投资建议。"),
         "title": str(candidate.get("title") or ""),
+        "symbol_or_coin": str(metadata.get("symbol_or_coin") or metadata.get("symbol") or metadata.get("coin_id") or ""),
     }
 
 
@@ -554,6 +578,66 @@ def _market_row_from_column_item(item: ColumnItem) -> Dict[str, str]:
         "change_text": item.significance or "仅作市场温度观察，不构成投资建议。",
         "title": item.title,
     }
+
+
+def _split_market_rows(rows: List[Dict[str, str]]):
+    ordered = sorted(rows, key=_market_row_priority)
+    return ordered[:6], ordered[6:]
+
+
+def _market_row_priority(row: Dict[str, str]) -> int:
+    value = " ".join(str(row.get(key, "")).lower() for key in ("label", "title", "symbol_or_coin"))
+    priorities = (
+        ("qqq", 0),
+        ("spy", 1),
+        ("smh", 2),
+        ("gld", 3),
+        ("ashr", 4),
+        ("bitcoin", 5),
+        ("btc", 5),
+        ("uso", 6),
+        ("kweb", 7),
+        ("uup", 8),
+        ("ethereum", 9),
+        ("eth", 9),
+    )
+    for token, priority in priorities:
+        if token in value:
+            return priority
+    return 99
+
+
+def _pairs(rows: List[Dict[str, str]]):
+    for index in range(0, len(rows), 2):
+        left = rows[index]
+        right = rows[index + 1] if index + 1 < len(rows) else None
+        yield left, right
+
+
+def _render_market_cell(row: Dict[str, str]) -> str:
+    if row is None:
+        return '<td style="width:50%;padding:0 4px;"></td>'
+    return (
+        '<td style="width:50%%;padding:0 4px;vertical-align:top;">'
+        '<section style="padding:8px 8px;background:#ffffff;border:1px solid #e5e7eb;border-radius:4px;">'
+        '<p style="margin:0;font-weight:700;color:#111827;font-size:14px;line-height:1.35;">%s</p>'
+        '<p style="margin:2px 0 0;color:#374151;font-size:14px;line-height:1.35;">%s</p>'
+        '<p style="margin:2px 0 0;color:#6b7280;font-size:12px;line-height:1.35;">%s</p>'
+        '</section>'
+        '</td>'
+        % (
+            escape(str(row.get("label") or row.get("title") or "市场数据")),
+            escape(str(row.get("price") or row.get("summary") or "")),
+            escape(str(row.get("change_text") or "仅作市场温度观察")),
+        )
+    )
+
+
+def _compact_market_row(row: Dict[str, str]) -> str:
+    label = str(row.get("label") or row.get("title") or "市场数据")
+    price = str(row.get("price") or row.get("summary") or "")
+    change = str(row.get("change_text") or "").replace("相对开盘约变化 ", "").replace("24 小时变化约为 ", "")
+    return "%s %s %s" % (label, price, change)
 
 
 def _carbon_commentary(sections: List[ColumnSection]) -> str:

@@ -102,6 +102,24 @@ class CandidateAggregatorTests(unittest.TestCase):
 
         self.assertEqual([item.title for item in result], ["NASDAQ snapshot", "什么是收益率曲线？"])
 
+    def test_money_market_context_keeps_core_assets_before_supplemental_assets(self):
+        candidates = [
+            SourceCandidate("money_market", "原油ETF(USO) 市场快照", "market", "https://example.com/uso", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "uso.us", "label": "原油ETF(USO)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "美元指数ETF(UUP) 市场快照", "market", "https://example.com/uup", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "uup.us", "label": "美元指数ETF(UUP)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("coingecko", "ETHEREUM 加密市场快照", "market", "https://example.com/eth", datetime(2026, 5, 15), 28, "money", metadata={"symbol_or_coin": "ethereum", "label": "ETHEREUM"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "纳指100ETF(QQQ) 市场快照", "market", "https://example.com/qqq", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "qqq.us", "label": "纳指100ETF(QQQ)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "标普500ETF(SPY) 市场快照", "market", "https://example.com/spy", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "spy.us", "label": "标普500ETF(SPY)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "半导体ETF(SMH) 市场快照", "market", "https://example.com/smh", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "smh.us", "label": "半导体ETF(SMH)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "黄金ETF(GLD) 市场快照", "market", "https://example.com/gld", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "gld.us", "label": "黄金ETF(GLD)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "A股ETF(ASHR) 市场快照", "market", "https://example.com/ashr", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "ashr.us", "label": "A股ETF(ASHR)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("money_market", "中概互联网ETF(KWEB) 市场快照", "market", "https://example.com/kweb", datetime(2026, 5, 15), 30, "money", metadata={"symbol_or_coin": "kweb.us", "label": "中概互联网ETF(KWEB)"}, section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("coingecko", "BITCOIN 加密市场快照", "market", "https://example.com/btc", datetime(2026, 5, 15), 28, "money", metadata={"symbol_or_coin": "bitcoin", "label": "BITCOIN"}, section_hint="money", content_type="market_snapshot"),
+        ]
+
+        result = CandidateAggregator(section_quotas={"ai": 0, "money": 0, "other": 0}).aggregate(candidates, max_candidates=8)
+
+        self.assertEqual([item.metadata["label"] for item in result], ["纳指100ETF(QQQ)", "标普500ETF(SPY)", "半导体ETF(SMH)", "黄金ETF(GLD)", "A股ETF(ASHR)", "BITCOIN", "原油ETF(USO)", "中概互联网ETF(KWEB)"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -239,11 +239,75 @@ class ColumnDigestTests(unittest.TestCase):
 
         self.assertEqual(digest.sections[1].items[0].content_type, "market_snapshot")
         self.assertIn("01.</span> 市场温度计", html)
+        self.assertIn("<table", html)
         self.assertIn("纳指100ETF(QQQ)", html)
         self.assertIn("BITCOIN", html)
         self.assertIn("相对开盘约变化 1.00%。", html)
         self.assertIn("24 小时变化约为 1.23%。", html)
         self.assertIn("仅作市场温度观察，不构成投资建议。", html)
+
+    def test_money_section_with_only_market_model_items_gets_followup(self):
+        config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")
+        candidates = [
+            {
+                "bucket": "money",
+                "title": "QQQ 市场快照",
+                "summary": "QQQ 最新价格约为 101。",
+                "links": ["https://example.com/qqq"],
+                "source": "money_market",
+                "source_label": "市场数据",
+                "content_type": "market_snapshot",
+                "metadata": {"label": "纳指100ETF(QQQ)", "price": "101", "change_text": "相对开盘约变化 1.00%。"},
+            },
+            {
+                "bucket": "money",
+                "title": "SPY 市场快照",
+                "summary": "SPY 最新价格约为 500。",
+                "links": ["https://example.com/spy"],
+                "source": "money_market",
+                "source_label": "市场数据",
+                "content_type": "market_snapshot",
+                "metadata": {"label": "标普500ETF(SPY)", "price": "500", "change_text": "相对开盘约变化 -0.20%。"},
+            },
+            {
+                "bucket": "money",
+                "title": "什么是收益率曲线？",
+                "summary": "收益率曲线描述不同期限国债利率。",
+                "links": [],
+                "source": "knowledge_cards",
+                "source_label": "知识卡",
+                "content_type": "knowledge",
+            },
+        ]
+        generated = {
+            "title": "AI、金钱与碳基生物｜测试期",
+            "issue": "测试期",
+            "intro": "今天继续观察。",
+            "sections": [
+                {"key": "ai", "items": []},
+                {
+                    "key": "money",
+                    "items": [
+                        {"title": "市场温度计 A", "summary": "市场 A。", "significance": "", "source_indexes": [0]},
+                        {"title": "市场温度计 B", "summary": "市场 B。", "significance": "", "source_indexes": [1]},
+                    ],
+                },
+                {"key": "carbon", "commentary": "数据每天动，人类每天学。"},
+            ],
+        }
+
+        digest = ColumnDigestGenerator(config)._digest_from_json(
+            sample_article(),
+            candidates,
+            json.dumps(generated, ensure_ascii=False),
+        )
+        html = ColumnDigestHTMLRenderer().render(digest)
+
+        self.assertEqual([item.content_type for item in digest.sections[1].items], ["market_snapshot", "market_snapshot", "knowledge"])
+        self.assertEqual(html.count("市场温度计"), 1)
+        self.assertIn("纳指100ETF(QQQ)", html)
+        self.assertIn("标普500ETF(SPY)", html)
+        self.assertIn("02.</span> 什么是收益率曲线？", html)
 
     def test_renderer_contains_brand_sections(self):
         digest = ColumnDigest(
