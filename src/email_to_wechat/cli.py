@@ -13,6 +13,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("check-config", help="Validate configuration that can be checked locally.")
+    wechat_parser = subparsers.add_parser("check-wechat", help="Validate WeChat token and cover media without creating a draft.")
+    wechat_parser.add_argument(
+        "--skip-cover-check",
+        action="store_true",
+        help="Only request an access token; do not validate WECHAT_COVER_MEDIA_ID.",
+    )
 
     run_parser = subparsers.add_parser("run", help="Fetch matching emails and create WeChat drafts.")
     run_parser.add_argument(
@@ -112,6 +118,22 @@ def main(argv=None) -> int:
                 print(problem, file=sys.stderr)
             return 1
         print("configuration looks usable")
+        return 0
+
+    if args.command == "check-wechat":
+        from .wechat import WeChatDraftPublisher, WeChatError
+
+        try:
+            result = WeChatDraftPublisher(config.wechat).check_connection(
+                validate_cover=not args.skip_cover_check
+            )
+        except WeChatError as exc:
+            print("wechat check failed: %s" % exc, file=sys.stderr)
+            return 1
+        if result.cover_media_ok:
+            print("wechat token and cover media look usable")
+        else:
+            print("wechat token looks usable")
         return 0
 
     from .pipeline import Pipeline

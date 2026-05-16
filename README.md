@@ -33,6 +33,7 @@ PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run
 PYTHONPATH=src python3 -m email_to_wechat run --dry-run --yesterday --limit 100 --max-drafts 1 --ignore-state
 PYTHONPATH=src python3 -m email_to_wechat render-sample samples/tldr.eml
 PYTHONPATH=src python3 -m email_to_wechat check-config
+PYTHONPATH=src python3 -m email_to_wechat check-wechat
 ```
 
 `--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、市场快照、知识卡、模型请求、模型原始返回和本地 HTML 预览保存到 `.runs/column/<issue>/`。
@@ -110,6 +111,18 @@ PYTHONPATH=src python3 -m email_to_wechat run --mode briefing --yesterday --limi
 ```
 
 首次建议先用 `render-sample` 和 `run --dry-run` 验证排版与规则，再关闭 dry-run。
+
+创建公众号草稿前，建议先检查公众号接口和封面素材：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat check-wechat
+```
+
+这个命令会获取公众号 access token，并用 `WECHAT_COVER_MEDIA_ID` 检查封面素材是否可访问，但不会创建草稿。如果只想确认 AppID/Secret 是否可用，可以先跳过封面检查：
+
+```bash
+PYTHONPATH=src python3 -m email_to_wechat check-wechat --skip-cover-check
+```
 
 ## 配置
 

@@ -7,7 +7,7 @@ from email_to_wechat.config import AppConfig, ImapConfig, MailRuleConfig, OpenAI
 from email_to_wechat.models import MailMessage
 from email_to_wechat.pipeline import Pipeline
 from email_to_wechat.state import StateStore
-from email_to_wechat.wechat import WeChatDraftPublisher
+from email_to_wechat.wechat import WeChatDraftPublisher, WeChatError
 
 
 def test_config(state_db):
@@ -70,6 +70,87 @@ class WeChatPublisherTests(unittest.TestCase):
             )
 
         self.assertEqual(result.media_id, "draft-id")
+
+    def test_build_payload_validates_and_truncates_publish_fields(self):
+        config = WeChatConfig("appid", "secret", "author", "cover")
+        publisher = WeChatDraftPublisher(config)
+        article = Mock(title="T" * 80, digest="D" * 150)
+
+        payload = publisher.build_payload(article, "  <p>content</p>  ")
+        article_payload = payload["articles"][0]
+
+        self.assertEqual(len(article_payload["title"]), 64)
+        self.assertEqual(len(article_payload["digest"]), 120)
+        self.assertEqual(article_payload["content"], "<p>content</p>")
+        self.assertEqual(article_payload["thumb_media_id"], "cover")
+
+    def test_build_payload_rejects_empty_content_and_missing_cover(self):
+        publisher = WeChatDraftPublisher(WeChatConfig("appid", "secret", "author", ""))
+
+        with self.assertRaisesRegex(WeChatError, "WECHAT_COVER_MEDIA_ID"):
+            publisher.build_payload(Mock(title="Title", digest="Digest"), "<p>content</p>")
+
+        publisher = WeChatDraftPublisher(WeChatConfig("appid", "secret", "author", "cover"))
+        with self.assertRaisesRegex(WeChatError, "content is empty"):
+            publisher.build_payload(Mock(title="Title", digest="Digest"), " ")
+
+    def test_check_connection_validates_token_and_cover_media(self):
+        config = WeChatConfig("appid", "secret", "author", "cover")
+        publisher = WeChatDraftPublisher(config)
+        responses = [
+            json.dumps({"access_token": "token", "expires_in": 7200}).encode("utf-8"),
+            b"\x89PNG image bytes",
+        ]
+        requested_urls = []
+
+        def fake_urlopen(request, timeout=30):
+            requested_urls.append(request.full_url)
+            response = Mock()
+            response.read.return_value = responses.pop(0)
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=None)
+            return response
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = publisher.check_connection(validate_cover=True)
+
+        self.assertTrue(result.access_token_ok)
+        self.assertTrue(result.cover_media_ok)
+        self.assertIn("/token?", requested_urls[0])
+        self.assertIn("/material/get_material?", requested_urls[1])
+
+    def test_check_connection_can_skip_cover_media_validation(self):
+        config = WeChatConfig("appid", "secret", "author", "")
+        publisher = WeChatDraftPublisher(config)
+        response = Mock()
+        response.read.return_value = json.dumps({"access_token": "token", "expires_in": 7200}).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+
+        with patch("urllib.request.urlopen", return_value=response):
+            result = publisher.check_connection(validate_cover=False)
+
+        self.assertTrue(result.access_token_ok)
+        self.assertFalse(result.cover_media_ok)
+
+    def test_check_connection_reports_cover_media_error(self):
+        config = WeChatConfig("appid", "secret", "author", "bad-cover")
+        publisher = WeChatDraftPublisher(config)
+        responses = [
+            json.dumps({"access_token": "token", "expires_in": 7200}).encode("utf-8"),
+            json.dumps({"errcode": 40007, "errmsg": "invalid media_id"}).encode("utf-8"),
+        ]
+
+        def fake_urlopen(request, timeout=30):
+            response = Mock()
+            response.read.return_value = responses.pop(0)
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=None)
+            return response
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with self.assertRaisesRegex(WeChatError, "cover media error 40007"):
+                publisher.check_connection(validate_cover=True)
 
 
 class PipelineTests(unittest.TestCase):
