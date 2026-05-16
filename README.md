@@ -130,9 +130,11 @@ OPENAI_API_KEY=你的key
 OPENAI_MODEL=你的模型
 ```
 
-正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。`run-column` 会先把多来源条目统一成候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的三栏中文草稿。公众号正文默认只展示“来源：Hacker News / arXiv / GitHub”等文本来源，不直接渲染外部链接。
+正文排版由程序生成微信公众号 HTML，不让模型直接输出 HTML 或 Markdown。`run-column` 会先把多来源条目统一成候选池，过滤广告/促销/课程/webinar 等弱价值内容，再生成读者不用点英文链接也能看懂的三栏中文草稿。公众号正文会在卡片底部展示来源，并在本地预览和草稿 HTML 中保留来源链接。
 
 默认信息源会偏向“AI 动向 + 金钱/市场 + 经典知识”：HN AI 热点、arXiv AI 论文、GitHub AI/devtool 项目、CoinGecko 加密市场、Stooq 市场快照、内置知识卡。可用 `AI_RSS_URLS` 和 `MONEY_RSS_URLS` 追加你信任的新闻/RSS 源。
+
+金钱板块会把 `MONEY_RSS_URLS` 的条目按宏观、市场、公司资本和 Web3 自动打标签。推荐优先配置你信任的宏观/金融新闻源，例如央行与经济数据、市场新闻、公司融资/IPO/并购/财报、Web3 监管和稳定币等 RSS；普通 AI 工具和 GitHub 项目不会仅因为“看起来和商业有关”就优先进入金钱板块。市场温度计默认覆盖 `qqq.us,spy.us,smh.us,gld.us,uso.us,ashr.us,kweb.us,uup.us` 和 `bitcoin,ethereum`，可用 `MARKET_SYMBOLS`、`COINGECKO_IDS` 调整。
 
 重复控制按内容类型区分：文章、论文和仓库默认跨期去重；知识卡有冷却期，避免连续重复；市场快照不参与普通去重，可以每期作为背景数据出现。金钱板块的 prompt 会优先使用新闻事实，市场价格只作为辅助数据，不让模型凭涨跌自行归因。
 

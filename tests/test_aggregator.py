@@ -80,6 +80,28 @@ class CandidateAggregatorTests(unittest.TestCase):
         self.assertEqual([item.title for item in result], ["NASDAQ snapshot", "Yield curve"])
         self.assertEqual(aggregator.last_dedupe_report, [])
 
+    def test_money_section_prefers_real_finance_over_generic_ai_money_angle(self):
+        candidates = [
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 15), 30, "money", section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("github_ai", "Agent workflow dashboard", "AI developer tool monitor", "https://example.com/ai-tool", datetime(2026, 5, 15), 100, "money", section_hint="money"),
+            SourceCandidate("money_news", "Fed signals rate cut timing", "Inflation and treasury yields move after central bank comments.", "https://example.com/fed", datetime(2026, 5, 15), 35, "money", section_hint="money", topic_tags=["macro"]),
+        ]
+
+        result = CandidateAggregator(section_quotas={"ai": 0, "money": 2, "other": 0}).aggregate(candidates)
+
+        self.assertEqual([item.title for item in result], ["NASDAQ snapshot", "Fed signals rate cut timing"])
+
+    def test_money_section_uses_knowledge_when_no_true_money_news_exists(self):
+        candidates = [
+            SourceCandidate("money_market", "NASDAQ snapshot", "market", "https://example.com/qqq", datetime(2026, 5, 15), 30, "money", section_hint="money", content_type="market_snapshot"),
+            SourceCandidate("github_ai", "Agent workflow repo", "AI developer agent project", "https://example.com/agent", datetime(2026, 5, 15), 100, "money", section_hint="money"),
+            SourceCandidate("knowledge_cards", "什么是收益率曲线？", "宏观金融知识卡", "", None, 8, "money", section_hint="money", evergreen=True, content_type="knowledge"),
+        ]
+
+        result = CandidateAggregator(section_quotas={"ai": 0, "money": 2, "other": 0}).aggregate(candidates)
+
+        self.assertEqual([item.title for item in result], ["NASDAQ snapshot", "什么是收益率曲线？"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,36 @@ AI_KEYWORDS = (
     "machine learning",
 )
 
+MONEY_TOPIC_RULES = (
+    ("macro", ("fed", "federal reserve", "rate", "rates", "inflation", "cpi", "ppi", "jobs", "employment", "payroll", "gdp", "pmi", "central bank", "treasury", "yield", "bond", "bonds", "recession", "tariff")),
+    ("market_news", ("stocks", "stock market", "nasdaq", "s&p", "dow", "gold", "oil", "dollar", "yen", "yuan", "market", "markets", "equities", "commodities", "volatility")),
+    ("company_finance", ("funding", "raises", "raised", "ipo", "acquisition", "acquires", "merger", "earnings", "revenue", "profit", "valuation", "layoffs", "bankruptcy", "buyback", "capex")),
+    ("web3", ("bitcoin", "btc", "ethereum", "eth", "crypto", "stablecoin", "token", "defi", "coinbase", "binance", "etf")),
+)
+
+AI_BUSINESS_MONEY_TERMS = (
+    "funding",
+    "raises",
+    "raised",
+    "ipo",
+    "acquisition",
+    "acquires",
+    "merger",
+    "earnings",
+    "revenue",
+    "profit",
+    "valuation",
+    "pricing",
+    "subscription",
+    "enterprise",
+    "capex",
+    "datacenter",
+    "data center",
+    "chip",
+    "gpu",
+    "semiconductor",
+)
+
 DEFAULT_KNOWLEDGE_BASE_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "data", "knowledge_cards.json")
 )
@@ -250,7 +280,7 @@ class MarketSnapshotSource(BaseSource):
     coingecko_url = "https://api.coingecko.com/api/v3/simple/price?ids=%s&vs_currencies=usd&include_24hr_change=true"
 
     def __init__(self, symbols: Optional[List[str]] = None, coingecko_ids: Optional[List[str]] = None, timeout: int = 8) -> None:
-        self.symbols = symbols or ["qqq.us", "gld.us", "ashr.us"]
+        self.symbols = symbols or ["qqq.us", "spy.us", "smh.us", "gld.us", "uso.us", "ashr.us", "kweb.us", "uup.us"]
         self.coingecko_ids = coingecko_ids or ["bitcoin", "ethereum"]
         self.timeout = timeout
 
@@ -437,6 +467,7 @@ class RSSSource(BaseSource):
             published = _parse_datetime(_first_xml_text(entry, ("{http://www.w3.org/2005/Atom}updated", "{http://www.w3.org/2005/Atom}published", "pubDate")))
             if not _in_window(published, date_from, date_to):
                 continue
+            topic_tags = self._topic_tags(title, summary)
             candidates.append(
                 SourceCandidate(
                     source=self.name,
@@ -447,7 +478,7 @@ class RSSSource(BaseSource):
                     score=35.0,
                     category_hint=self.category_hint,
                     section_hint=self.section_hint,
-                    topic_tags=self.topic_tags,
+                    topic_tags=topic_tags,
                     source_quality=1.2,
                     content_type="news",
                 )
@@ -456,6 +487,12 @@ class RSSSource(BaseSource):
                 break
         LOGGER.info("fetched %d candidates from RSS source=%s", len(candidates), self.name)
         return candidates
+
+    def _topic_tags(self, title: str, summary: str) -> List[str]:
+        tags = list(self.topic_tags)
+        if self.category_hint == "money":
+            tags.extend(classify_money_topics("%s %s" % (title, summary)) or ["money-general"])
+        return _dedupe(tags)
 
 
 class MultiSourceFetcher:
@@ -474,7 +511,7 @@ class MultiSourceFetcher:
         if self.config.ai_rss_urls:
             sources.append(RSSSource("ai_news", self.config.ai_rss_urls, "ai", "ai", ["ai-news", "company"]))
         if self.config.money_rss_urls:
-            sources.append(RSSSource("money_news", self.config.money_rss_urls, "money", "money", ["money-news", "macro"]))
+            sources.append(RSSSource("money_news", self.config.money_rss_urls, "money", "money", ["money-news"]))
         return sources
 
     def fetch(self, date_from: Optional[date], date_to: Optional[date], limit_per_source: int = 20) -> List[SourceCandidate]:
@@ -597,10 +634,37 @@ def _knowledge_card_summary(card: dict) -> str:
 def _market_label(symbol: str) -> str:
     labels = {
         "qqq.us": "纳指100ETF(QQQ)",
+        "spy.us": "标普500ETF(SPY)",
+        "smh.us": "半导体ETF(SMH)",
         "gld.us": "黄金ETF(GLD)",
+        "uso.us": "原油ETF(USO)",
         "ashr.us": "A股ETF(ASHR)",
+        "kweb.us": "中概互联网ETF(KWEB)",
+        "uup.us": "美元指数ETF(UUP)",
     }
     return labels.get(symbol.lower(), symbol.upper())
+
+
+def classify_money_topics(text: str) -> List[str]:
+    lowered = (text or "").lower()
+    tags = []
+    for tag, needles in MONEY_TOPIC_RULES:
+        if any(needle in lowered for needle in needles):
+            tags.append(tag)
+    return tags
+
+
+def is_ai_business_money(text: str) -> bool:
+    lowered = (text or "").lower()
+    return _contains_any(lowered, AI_KEYWORDS) and any(term in lowered for term in AI_BUSINESS_MONEY_TERMS)
+
+
+def _dedupe(values: List[str]) -> List[str]:
+    result = []
+    for value in values:
+        if value and value not in result:
+            result.append(value)
+    return result
 
 
 def _change_text(open_value: str, close: str) -> str:

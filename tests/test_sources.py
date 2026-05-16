@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from unittest.mock import Mock, patch
 
-from email_to_wechat.config import SourceConfig
+from email_to_wechat.config import AppConfig, SourceConfig
 from email_to_wechat.sources import (
     ArxivSource,
     GitHubSearchSource,
@@ -16,6 +16,7 @@ from email_to_wechat.sources import (
     MultiSourceFetcher,
     RSSSource,
     SourceFetchError,
+    classify_money_topics,
 )
 
 
@@ -118,6 +119,12 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(candidates[1].metadata["label"], "BITCOIN")
         self.assertEqual(candidates[1].metadata["price"], "65000")
 
+    def test_money_topic_classifier_separates_macro_company_and_web3(self):
+        self.assertIn("macro", classify_money_topics("Fed inflation and treasury yields"))
+        self.assertIn("company_finance", classify_money_topics("Startup raises funding at higher valuation"))
+        self.assertIn("web3", classify_money_topics("Bitcoin ETF and stablecoin regulation"))
+        self.assertEqual(classify_money_topics("AI agent workflow tool"), [])
+
     def test_knowledge_cards_create_evergreen_money_and_ai_candidates(self):
         candidates = KnowledgeCardSource().fetch(limit=10)
 
@@ -176,6 +183,35 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(candidates[0].source, "ai_news")
         self.assertEqual(candidates[0].url, "https://example.com/ai-news")
         self.assertEqual(candidates[0].section_hint, "ai")
+
+    def test_money_rss_source_adds_topic_tags(self):
+        xml = """<?xml version="1.0"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <title>Fed inflation data moves treasury yields</title>
+            <link href="https://example.com/macro"/>
+            <summary>Central bank rate expectations changed after CPI.</summary>
+            <updated>2026-05-12T08:00:00Z</updated>
+          </entry>
+        </feed>"""
+
+        with patch("urllib.request.urlopen", return_value=response_with(xml)):
+            candidates = RSSSource("money_news", ["https://example.com/feed"], "money", "money", ["money-news"]).fetch(
+                date_from=date(2026, 5, 12),
+                date_to=date(2026, 5, 13),
+            )
+
+        self.assertEqual(candidates[0].section_hint, "money")
+        self.assertIn("macro", candidates[0].topic_tags)
+
+    def test_default_market_symbols_cover_broader_temperature_set(self):
+        with patch.dict(os.environ, {}, clear=True):
+            config = AppConfig.from_env_file("/tmp/definitely-missing-email-to-wechat.env")
+
+        self.assertIn("spy.us", config.sources.market_symbols)
+        self.assertIn("smh.us", config.sources.market_symbols)
+        self.assertIn("uso.us", config.sources.market_symbols)
+        self.assertIn("uup.us", config.sources.market_symbols)
 
     def test_multi_source_continues_after_source_failure(self):
         good = Mock()

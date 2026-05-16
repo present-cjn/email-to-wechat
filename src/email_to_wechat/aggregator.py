@@ -7,6 +7,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .briefing import NOISE_PATTERN
 from .column_digest import AI_PATTERN, MONEY_PATTERN, MONEY_STRONG_PATTERN
 from .models import SourceCandidate
+from .sources import classify_money_topics, is_ai_business_money
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,13 +107,21 @@ class CandidateAggregator:
 
         selected: List[SourceCandidate] = []
         seen = set()
+        suppressed = set()
         for section in ("ai", "money", "other"):
             quota = self.section_quotas.get(section, 0)
             section_candidates = groups.get(section, [])
             if section == "money":
-                primary = [candidate for candidate in section_candidates if candidate.content_type != "market_snapshot"]
+                primary = [candidate for candidate in section_candidates if candidate.content_type not in {"market_snapshot", "knowledge"}]
                 market_context = [candidate for candidate in section_candidates if candidate.content_type == "market_snapshot"]
-                section_candidates = market_context[:4] + primary[:quota]
+                knowledge_context = [candidate for candidate in section_candidates if candidate.content_type == "knowledge" or candidate.evergreen]
+                money_news = [candidate for candidate in primary if self._is_true_money_candidate(candidate)]
+                for candidate in primary:
+                    if candidate not in money_news:
+                        suppressed.add(candidate.stable_key())
+                if not money_news and knowledge_context:
+                    money_news = knowledge_context[:1]
+                section_candidates = market_context[:8] + money_news[:quota]
             else:
                 section_candidates = section_candidates[:quota]
             for candidate in section_candidates:
@@ -124,7 +133,7 @@ class CandidateAggregator:
         leftovers = []
         for candidates_for_section in groups.values():
             for candidate in candidates_for_section:
-                if candidate.stable_key() not in seen:
+                if candidate.stable_key() not in seen and candidate.stable_key() not in suppressed:
                     leftovers.append(candidate)
         for candidate in sorted(leftovers, key=self._rank_key, reverse=True):
             selected.append(self._with_selection_reason(candidate, self._section_for(candidate)))
@@ -157,6 +166,8 @@ class CandidateAggregator:
     @staticmethod
     def _with_bucket(candidate: SourceCandidate) -> SourceCandidate:
         if candidate.category_hint:
+            if candidate.section_hint == "money":
+                return _copy_candidate(candidate, topic_tags=_money_topic_tags(candidate))
             if candidate.section_hint:
                 return candidate
             return _copy_candidate(candidate, section_hint=candidate.category_hint)
@@ -170,7 +181,8 @@ class CandidateAggregator:
             bucket = "money"
         metadata = dict(candidate.metadata)
         metadata["normalized_url"] = normalize_url(candidate.url)
-        return _copy_candidate(candidate, category_hint=bucket, section_hint=bucket, metadata=metadata)
+        topic_tags = _money_topic_tags(candidate) if bucket == "money" else candidate.topic_tags
+        return _copy_candidate(candidate, category_hint=bucket, section_hint=bucket, topic_tags=topic_tags, metadata=metadata)
 
     @staticmethod
     def _section_for(candidate: SourceCandidate) -> str:
@@ -209,6 +221,21 @@ class CandidateAggregator:
         evergreen_penalty = -2.0 if candidate.evergreen else 0.0
         return (candidate.score * quality * freshness) + bucket_bonus + source_bonus + evergreen_penalty, timestamp
 
+    @staticmethod
+    def _is_true_money_candidate(candidate: SourceCandidate) -> bool:
+        if candidate.content_type == "market_snapshot":
+            return True
+        tags = set(candidate.topic_tags)
+        true_money_tags = {"macro", "market_news", "company_finance", "web3", "money_knowledge", "money-news"}
+        if tags.intersection(true_money_tags):
+            return True
+        text = "%s %s" % (candidate.title, candidate.summary)
+        if candidate.source == "github_ai" and not is_ai_business_money(text):
+            return False
+        if AI_PATTERN.search(text) and not is_ai_business_money(text):
+            return False
+        return bool(classify_money_topics(text))
+
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -225,6 +252,18 @@ def normalize_url(url: str) -> str:
 
 def normalize_title(title: str) -> str:
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", " ", title.lower()).strip()
+
+
+def _money_topic_tags(candidate: SourceCandidate) -> List[str]:
+    tags = list(candidate.topic_tags)
+    if candidate.content_type == "knowledge" or candidate.evergreen:
+        tags.append("money_knowledge")
+    tags.extend(classify_money_topics("%s %s" % (candidate.title, candidate.summary)))
+    result = []
+    for tag in tags:
+        if tag and tag not in result:
+            result.append(tag)
+    return result
 
 
 def candidates_to_model_payload(candidates: List[SourceCandidate]) -> List[Dict[str, object]]:

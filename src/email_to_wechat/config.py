@@ -163,7 +163,7 @@ class AppConfig:
             sources=SourceConfig(
                 ai_rss_urls=_get_list(values, "AI_RSS_URLS"),
                 money_rss_urls=_get_list(values, "MONEY_RSS_URLS"),
-                market_symbols=_get_list(values, "MARKET_SYMBOLS", "qqq.us,gld.us,ashr.us"),
+                market_symbols=_get_list(values, "MARKET_SYMBOLS", "qqq.us,spy.us,smh.us,gld.us,uso.us,ashr.us,kweb.us,uup.us"),
                 coingecko_ids=_get_list(values, "COINGECKO_IDS", "bitcoin,ethereum"),
             ),
         )
