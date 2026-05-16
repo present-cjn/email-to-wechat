@@ -244,7 +244,59 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertIn("BITCOIN", html)
         self.assertIn("相对开盘约变化 1.00%。", html)
         self.assertIn("24 小时变化约为 1.23%。", html)
+        self.assertIn("核心指标", html)
         self.assertIn("仅作市场温度观察，不构成投资建议。", html)
+
+    def test_market_thermometer_keeps_analysis_but_removes_boilerplate(self):
+        digest = ColumnDigest(
+            title="AI、金钱与碳基生物｜测试期",
+            issue="测试期",
+            date=None,
+            intro="",
+            sections=[
+                ColumnSection("ai", "🤖 一、AI", "", []),
+                ColumnSection(
+                    "money",
+                    "💰 二、金钱",
+                    "",
+                    [
+                        ColumnItem(
+                            "市场温度计",
+                            "主要资产走势分化。",
+                            (
+                                "把这组数据当作温度计读就够了：科技、大盘、半导体与中概日内偏弱，"
+                                "黄金接近平盘，美元小幅走高，原油相对更强。"
+                                "它适合帮助读者校准当天的市场背景，不适合单独拿来解释世界。"
+                            ),
+                            [],
+                            "市场数据 / CoinGecko",
+                            content_type="market_snapshot",
+                            metadata={
+                                "market_items": [
+                                    {
+                                        "label": "纳指100ETF(QQQ)",
+                                        "price": "101",
+                                        "change_text": "相对开盘约变化 -1.00%。",
+                                        "symbol_or_coin": "qqq.us",
+                                    }
+                                ]
+                            },
+                        )
+                    ],
+                ),
+                ColumnSection("carbon", "🧬 三、碳基生物碎碎念", "", [], "人类继续围观。"),
+            ],
+            source="multi-source",
+            original_message_id="m1",
+        )
+
+        html = ColumnDigestHTMLRenderer().render(digest)
+
+        self.assertIn("今日读法", html)
+        self.assertIn("科技、大盘、半导体与中概日内偏弱，黄金接近平盘，美元小幅走高，原油相对更强。", html)
+        self.assertNotIn("把这组数据当作温度计读就够了", html)
+        self.assertNotIn("不适合单独拿来解释世界", html)
+        self.assertEqual(html.count("仅作市场温度观察，不构成投资建议。"), 1)
 
     def test_money_section_with_only_market_model_items_gets_followup(self):
         config = OpenAIConfig("https://api.example.com/v1", "key", "model", True, "zh-CN")

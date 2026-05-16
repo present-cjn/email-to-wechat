@@ -244,6 +244,7 @@ class ColumnDigestGenerator:
                         "funding, IPOs, acquisitions, earnings, revenue, profit, valuation, Web3, chips capex, or business model shifts. "
                         "Do not repackage generic AI tools, GitHub projects, or agent engineering news as Money items unless the source candidate clearly discusses funding, revenue, pricing, profit, acquisition, earnings, capex, or valuation. "
                         "For the market thermometer, report the data plainly and do not infer causes; the renderer will format market data as a compact table. "
+                        "For the market thermometer significance, write only one short observation about the data pattern; do not write boilerplate such as 'read it as a thermometer', 'not investment advice', or 'do not explain the world with it'. "
                         "Write the market thermometer only once. The second Money item must be non-market news or a money knowledge card. "
                         "Do not infer causes from price moves unless a news candidate explicitly states the cause. Do not give investment advice. "
                         "Carbon section: no items; write a required 150-300 Chinese-character commentary field based on the first two sections. "
@@ -424,6 +425,7 @@ class ColumnDigestHTMLRenderer:
         rows = []
         seen_rows = set()
         source_labels = []
+        observation = _market_observation_from_items(items)
         for item in items:
             market_rows = item.metadata.get("market_items") or [_market_row_from_column_item(item)]
             for row in market_rows:
@@ -441,6 +443,7 @@ class ColumnDigestHTMLRenderer:
             'border:1px solid #d1d5db;border-radius:6px;">',
             '<p style="margin:0 0 10px;font-weight:700;color:#111827;">'
             '<span style="color:#111827;">%02d.</span> 市场温度计</p>' % index,
+            '<p style="margin:0 0 8px;color:#6b7280;font-size:13px;">核心指标</p>',
             '<table style="width:100%;border-collapse:separate;border-spacing:0 8px;">',
         ]
         for left, right in _pairs(core_rows):
@@ -451,7 +454,14 @@ class ColumnDigestHTMLRenderer:
                 '<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">补充观察：%s</p>'
                 % escape("；".join(_compact_market_row(row) for row in extra_rows))
             )
-        pieces.append('<p style="margin:8px 0 0;color:#6b7280;font-size:13px;">仅作市场温度观察，不构成投资建议。</p>')
+        if observation:
+            pieces.append(
+                '<section style="margin:10px 0 0;padding:10px 12px;background:#ffffff;border-left:3px solid #111827;">'
+                '<p style="margin:0 0 2px;color:#6b7280;font-size:13px;">今日读法</p>'
+                '<p style="margin:0;color:#374151;font-size:14px;line-height:1.65;">%s</p>'
+                '</section>' % escape(observation)
+            )
+        pieces.append('<p style="margin:10px 0 0;color:#6b7280;font-size:13px;">仅作市场温度观察，不构成投资建议。</p>')
         if source_labels:
             pieces.append(
                 '<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">数据来源：%s</p>'
@@ -565,7 +575,7 @@ def _market_row_from_candidate(candidate: Dict[str, Any]) -> Dict[str, str]:
     return {
         "label": str(metadata.get("label") or candidate.get("title") or "市场数据"),
         "price": str(metadata.get("price") or metadata.get("close") or metadata.get("price_usd") or candidate.get("summary") or ""),
-        "change_text": str(metadata.get("change_text") or "仅作市场温度观察，不构成投资建议。"),
+        "change_text": str(metadata.get("change_text") or ""),
         "title": str(candidate.get("title") or ""),
         "symbol_or_coin": str(metadata.get("symbol_or_coin") or metadata.get("symbol") or metadata.get("coin_id") or ""),
     }
@@ -575,7 +585,7 @@ def _market_row_from_column_item(item: ColumnItem) -> Dict[str, str]:
     return {
         "label": item.title,
         "price": item.summary,
-        "change_text": item.significance or "仅作市场温度观察，不构成投资建议。",
+        "change_text": _clean_market_observation(item.significance),
         "title": item.title,
     }
 
@@ -617,18 +627,22 @@ def _pairs(rows: List[Dict[str, str]]):
 def _render_market_cell(row: Dict[str, str]) -> str:
     if row is None:
         return '<td style="width:50%;padding:0 4px;"></td>'
+    change_text = str(row.get("change_text") or "")
+    change_html = ""
+    if change_text:
+        change_html = '<p style="margin:2px 0 0;color:#6b7280;font-size:12px;line-height:1.35;">%s</p>' % escape(change_text)
     return (
         '<td style="width:50%%;padding:0 4px;vertical-align:top;">'
         '<section style="padding:8px 8px;background:#ffffff;border:1px solid #e5e7eb;border-radius:4px;">'
         '<p style="margin:0;font-weight:700;color:#111827;font-size:14px;line-height:1.35;">%s</p>'
         '<p style="margin:2px 0 0;color:#374151;font-size:14px;line-height:1.35;">%s</p>'
-        '<p style="margin:2px 0 0;color:#6b7280;font-size:12px;line-height:1.35;">%s</p>'
+        '%s'
         '</section>'
         '</td>'
         % (
             escape(str(row.get("label") or row.get("title") or "市场数据")),
             escape(str(row.get("price") or row.get("summary") or "")),
-            escape(str(row.get("change_text") or "仅作市场温度观察")),
+            change_html,
         )
     )
 
@@ -638,6 +652,58 @@ def _compact_market_row(row: Dict[str, str]) -> str:
     price = str(row.get("price") or row.get("summary") or "")
     change = str(row.get("change_text") or "").replace("相对开盘约变化 ", "").replace("24 小时变化约为 ", "")
     return "%s %s %s" % (label, price, change)
+
+
+def _market_observation_from_items(items: List[ColumnItem]) -> str:
+    for text in [item.significance for item in items] + [item.summary for item in items]:
+        cleaned = _clean_market_observation(text)
+        if _is_useful_market_observation(cleaned):
+            return cleaned
+    return ""
+
+
+def _clean_market_observation(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = " ".join(str(text).split())
+    replacements = (
+        r"^把这组数据当作温度计读就够了[:：]\s*",
+        r"^把这组数据当作市场温度计读就够了[:：]\s*",
+        r"^今天的市场温度计显示[:：]\s*",
+        r"^市场温度计显示[:：]\s*",
+        r"它适合帮助读者校准当天的市场背景[，,。；;]?",
+        r"适合帮助读者校准当天的市场背景[，,。；;]?",
+        r"不适合单独拿来解释世界[，,。；;]?",
+        r"不要用它单独解释世界[，,。；;]?",
+        r"不要据此推断因果[，,。；;]?",
+        r"不推断原因[，,。；;]?",
+        r"不构成(?:任何)?投资建议[，,。；;]?",
+        r"仅作(?:市场温度)?观察[，,。；;]?",
+        r"只看数据[，,。；;]?",
+    )
+    for pattern in replacements:
+        cleaned = re.sub(pattern, "", cleaned)
+    cleaned = re.sub(r"[，,]\s*[。；;]", "。", cleaned)
+    cleaned = re.sub(r"。{2,}", "。", cleaned)
+    cleaned = re.sub(r"\s+([，。；：])", r"\1", cleaned)
+    cleaned = cleaned.strip(" ，,。；;")
+    if cleaned and cleaned[-1] not in "。.!?！？":
+        cleaned += "。"
+    return cleaned
+
+
+def _is_useful_market_observation(text: str) -> bool:
+    if not text:
+        return False
+    generic = {
+        "主要资产走势分化。",
+        "市场走势分化。",
+        "数据每天动。",
+        "市场数据分化。",
+    }
+    if text in generic:
+        return False
+    return len(text) >= 12
 
 
 def _carbon_commentary(sections: List[ColumnSection]) -> str:

@@ -136,6 +136,15 @@ OPENAI_MODEL=你的模型
 
 金钱板块会把 `MONEY_RSS_URLS` 的条目按宏观、市场、公司资本和 Web3 自动打标签。推荐优先配置你信任的宏观/金融新闻源，例如央行与经济数据、市场新闻、公司融资/IPO/并购/财报、Web3 监管和稳定币等 RSS；普通 AI 工具和 GitHub 项目不会仅因为“看起来和商业有关”就优先进入金钱板块。市场温度计默认覆盖 `qqq.us,spy.us,smh.us,gld.us,uso.us,ashr.us,kweb.us,uup.us` 和 `bitcoin,ethereum`，可用 `MARKET_SYMBOLS`、`COINGECKO_IDS` 调整。
 
+建议先用下面几类来源稳定金钱板块：
+
+- `Seeking Alpha Wall Street Breakfast`：适合做每日市场早报和美股大盘背景。Seeking Alpha 的 feeds 页面列出了 Wall Street Breakfast、All News、IPO Analysis、ETFs 等 RSS。
+- `Investing.com RSS`：适合补充市场新闻、经济指标、商品、外汇、债券和加密新闻。它的 RSS 页面按 News、Analysis & Opinion、Central Banks 等分类提供 feed。
+- `Axios Markets`：更像有编辑判断的每日市场 newsletter，适合通过邮箱订阅后观察是否值得做专门 parser。
+- `Finimize Daily Brief`：工作日短版投资早报，语言更口语，适合通过邮箱订阅后作为“金钱”板块的参考输入。
+
+可以先把 RSS 放进 `MONEY_RSS_URLS` 本地试跑；邮箱日报建议先订阅到同一个收件箱，等连续几期质量稳定后，再为它们新增 newsletter parser，避免一开始就为低质量来源写定制逻辑。
+
 重复控制按内容类型区分：文章、论文和仓库默认跨期去重；知识卡有冷却期，避免连续重复；市场快照不参与普通去重，可以每期作为背景数据出现。金钱板块的 prompt 会优先使用新闻事实，市场价格只作为辅助数据，不让模型凭涨跌自行归因。
 
 ## 扩展
