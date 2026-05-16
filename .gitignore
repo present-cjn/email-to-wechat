@@ -5,6 +5,8 @@
 .codex/
 .state/
 .runs/
+logs/
+backups/
 __pycache__/
 *.py[cod]
 .pytest_cache/
