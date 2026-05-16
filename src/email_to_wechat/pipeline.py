@@ -1,6 +1,6 @@
 import logging
 from datetime import date
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from .aggregator import CandidateAggregator, normalize_url
 from .artifacts import RunArtifactWriter
@@ -8,7 +8,7 @@ from .briefing import BriefingGenerator, BriefingHTMLRenderer
 from .column_digest import ColumnDigestGenerator, ColumnDigestHTMLRenderer
 from .config import AppConfig
 from .mail import ImapMailbox, parse_email
-from .models import MailMessage, ProcessResult, SourceCandidate
+from .models import ColumnDigest, MailMessage, ProcessResult, SourceCandidate
 from .parser import ParserRegistry
 from .renderer import WeChatHTMLRenderer
 from .rules import MailRule
@@ -18,6 +18,66 @@ from .translator import OpenAICompatibleTranslator, TranslationError
 from .wechat import WeChatDraftPublisher
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _build_publish_report(
+    issue: str,
+    date_from: date,
+    date_to: date,
+    digest: ColumnDigest,
+    html: str,
+    raw_candidates: List[SourceCandidate],
+    selected_candidates: List[SourceCandidate],
+    wechat_missing_fields: List[str],
+    allow_fallback_draft: bool,
+    preview_html: str,
+) -> Dict[str, Any]:
+    generated_by = digest.metadata.get("generated_by", "")
+    blocking_reasons = []
+    if generated_by == "fallback" and not allow_fallback_draft:
+        blocking_reasons.append("model generation fell back; real WeChat draft is refused unless --allow-fallback-draft is set")
+    if wechat_missing_fields:
+        blocking_reasons.append("missing WeChat config: %s" % ", ".join(wechat_missing_fields))
+    if not html.strip():
+        blocking_reasons.append("rendered HTML is empty")
+    if len(html) > WeChatDraftPublisher.MAX_CONTENT_CHARS:
+        blocking_reasons.append(
+            "rendered HTML is too long: %d chars > %d chars"
+            % (len(html), WeChatDraftPublisher.MAX_CONTENT_CHARS)
+        )
+    return {
+        "issue": issue,
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "title": digest.title,
+        "title_chars": len(digest.title),
+        "digest_chars": len(digest.intro),
+        "html_chars": len(html),
+        "generated_by": generated_by,
+        "can_create_draft": not blocking_reasons,
+        "blocking_reasons": blocking_reasons,
+        "raw_candidates": len(raw_candidates),
+        "selected_candidates": len(selected_candidates),
+        "raw_by_source": _count_by_source(raw_candidates),
+        "selected_by_source": _count_by_source(selected_candidates),
+        "sections": [
+            {
+                "key": section.key,
+                "title": section.title,
+                "items": len(section.items),
+                "has_commentary": bool(section.commentary.strip()),
+            }
+            for section in digest.sections
+        ],
+        "preview_html": preview_html,
+    }
+
+
+def _count_by_source(candidates: List[SourceCandidate]) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for candidate in candidates:
+        counts[candidate.source] = counts.get(candidate.source, 0) + 1
+    return counts
 
 
 class Pipeline:
@@ -99,9 +159,22 @@ class Pipeline:
             digest = self.column_generator.generate_from_sources(selected, issue, date_from, date_to)
             html = self.column_renderer.render(digest)
             artifact_dir = ""
+            publish_report = _build_publish_report(
+                issue=issue,
+                date_from=date_from,
+                date_to=date_to,
+                digest=digest,
+                html=html,
+                raw_candidates=raw_candidates,
+                selected_candidates=selected,
+                wechat_missing_fields=self.config.wechat.missing_fields(),
+                allow_fallback_draft=allow_fallback_draft,
+                preview_html="",
+            )
             if save_run:
                 response_raw = self.column_generator.last_model_content or self.column_generator.last_http_response_raw
-                artifact_dir = RunArtifactWriter(runs_dir).write_column_run(
+                artifact_writer = RunArtifactWriter(runs_dir)
+                artifact_dir = artifact_writer.write_column_run(
                     issue=issue,
                     date_from=date_from,
                     date_to=date_to,
@@ -114,6 +187,7 @@ class Pipeline:
                     model_response_raw=response_raw,
                     model_response_json=self.column_generator.last_model_json,
                     model_error=self.column_generator.last_error,
+                    publish_report=dict(publish_report, preview_html="preview.html"),
                 )
                 LOGGER.info("saved column run artifacts to %s", artifact_dir)
             LOGGER.info(
@@ -127,18 +201,32 @@ class Pipeline:
             if dry_run:
                 detail = "%d html chars, generated_by=%s" % (len(html), digest.metadata.get("generated_by", "unknown"))
                 if artifact_dir:
-                    detail += ", artifacts=%s" % artifact_dir
+                    detail += ", artifacts=%s, preview=%s/preview.html, report=%s/publish_report.txt" % (
+                        artifact_dir,
+                        artifact_dir,
+                        artifact_dir,
+                    )
                 return [ProcessResult(issue_key, digest.title, "dry-run", detail)]
 
             if digest.metadata.get("generated_by") == "fallback" and not allow_fallback_draft:
                 detail = "fallback draft refused"
                 if artifact_dir:
-                    detail += ", artifacts=%s" % artifact_dir
+                    detail += ", artifacts=%s, report=%s/publish_report.txt" % (artifact_dir, artifact_dir)
                 LOGGER.warning("refusing to create WeChat draft for issue=%s because generated_by=fallback", issue)
                 return [ProcessResult(issue_key, digest.title, "skipped", detail)]
 
             LOGGER.info("creating WeChat draft for issue=%s", issue)
             draft = self.publisher.publish(digest.to_article(), html)
+            if save_run and artifact_dir:
+                artifact_writer.write_publish_result(
+                    artifact_dir,
+                    {
+                        "issue": issue,
+                        "title": digest.title,
+                        "status": "created",
+                        "media_id": draft.media_id,
+                    },
+                )
             used_urls = [normalize_url(candidate.url) for candidate in selected]
             used_keys = [
                 candidate.metadata.get("stable_key") or normalize_url(candidate.url) or candidate.stable_key()
@@ -156,7 +244,10 @@ class Pipeline:
             self.state.mark_used_urls(issue_key, used_urls)
             self.state.mark_used_keys(issue_key, used_keys)
             LOGGER.info("created WeChat draft for issue=%s media_id=%s used_urls=%d used_keys=%d", issue, draft.media_id, len(used_urls), len(used_keys))
-            return [ProcessResult(issue_key, digest.title, "created", draft.media_id)]
+            detail = draft.media_id
+            if artifact_dir:
+                detail += ", artifacts=%s, report=%s/publish_report.txt" % (artifact_dir, artifact_dir)
+            return [ProcessResult(issue_key, digest.title, "created", detail)]
         except Exception as exc:
             LOGGER.exception("failed to run column issue=%s", issue)
             self.state.mark_issue(

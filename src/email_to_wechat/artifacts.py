@@ -25,6 +25,7 @@ class RunArtifactWriter:
         model_response_raw: str = "",
         model_response_json: Optional[Dict[str, Any]] = None,
         model_error: str = "",
+        publish_report: Optional[Dict[str, Any]] = None,
     ) -> str:
         run_dir = os.path.join(self.base_dir, safe_name(issue))
         os.makedirs(run_dir, exist_ok=True)
@@ -101,6 +102,9 @@ class RunArtifactWriter:
             self._write_json(run_dir, "model_response.json", model_response_json)
         self._write_json(run_dir, "digest.json", digest)
         self._write_text(run_dir, "preview.html", html)
+        if publish_report is not None:
+            self._write_json(run_dir, "publish_report.json", publish_report)
+            self._write_text(run_dir, "publish_report.txt", format_publish_report(publish_report))
         self._write_json(
             run_dir,
             "manifest.json",
@@ -115,6 +119,9 @@ class RunArtifactWriter:
             },
         )
         return run_dir
+
+    def write_publish_result(self, run_dir: str, result: Dict[str, Any]) -> None:
+        self._write_json(run_dir, "publish_result.json", result)
 
     def _write_json(self, run_dir: str, filename: str, value: Any) -> None:
         with open(os.path.join(run_dir, filename), "w", encoding="utf-8") as handle:
@@ -164,3 +171,33 @@ def _group_candidates(candidates: List[SourceCandidate]) -> Dict[str, List[Sourc
     for candidate in candidates:
         grouped.setdefault(candidate.source, []).append(candidate)
     return grouped
+
+
+def format_publish_report(report: Dict[str, Any]) -> str:
+    lines = [
+        "发布前报告",
+        "issue: %s" % report.get("issue", ""),
+        "title: %s" % report.get("title", ""),
+        "generated_by: %s" % report.get("generated_by", ""),
+        "html_chars: %s" % report.get("html_chars", ""),
+        "raw_candidates: %s" % report.get("raw_candidates", ""),
+        "selected_candidates: %s" % report.get("selected_candidates", ""),
+        "can_create_draft: %s" % report.get("can_create_draft", False),
+    ]
+    reasons = report.get("blocking_reasons") or []
+    if reasons:
+        lines.append("blocking_reasons:")
+        lines.extend("- %s" % reason for reason in reasons)
+    if report.get("preview_html"):
+        lines.append("preview_html: %s" % report["preview_html"])
+    sources = report.get("selected_by_source") or {}
+    if sources:
+        lines.append("selected_by_source:")
+        for source, count in sorted(sources.items()):
+            lines.append("- %s: %s" % (source, count))
+    sections = report.get("sections") or []
+    if sections:
+        lines.append("sections:")
+        for section in sections:
+            lines.append("- %s: %s items" % (section.get("title", section.get("key", "")), section.get("items", 0)))
+    return "\n".join(lines) + "\n"

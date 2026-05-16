@@ -650,16 +650,28 @@ class ColumnDigestTests(unittest.TestCase):
                 os.path.exists(run_dir + "/model_response.json"),
                 os.path.exists(run_dir + "/digest.json"),
                 os.path.exists(run_dir + "/preview.html"),
+                os.path.exists(run_dir + "/publish_report.json"),
+                os.path.exists(run_dir + "/publish_report.txt"),
+                os.path.exists(run_dir + "/publish_result.json"),
             ]
             with open(run_dir + "/model_request.json", encoding="utf-8") as handle:
                 model_request_text = handle.read()
+            with open(run_dir + "/publish_report.json", encoding="utf-8") as handle:
+                publish_report = json.load(handle)
+            with open(run_dir + "/publish_result.json", encoding="utf-8") as handle:
+                publish_result = json.load(handle)
 
         self.assertEqual(first[0].status, "created")
         self.assertEqual(second[0].status, "skipped")
         self.assertEqual(len(publisher.published), 1)
         self.assertTrue(used_url_recorded)
-        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True, True, True, True])
+        self.assertEqual(artifact_files_exist, [True, True, True, True, True, True, True, True, True, True, True, True, True])
         self.assertNotIn("Bearer", model_request_text)
+        self.assertTrue(publish_report["can_create_draft"])
+        self.assertEqual(publish_report["generated_by"], "model")
+        self.assertEqual(publish_report["selected_by_source"], {"hackernews": 1})
+        self.assertEqual(publish_result["media_id"], "draft-media-id")
+        self.assertIn("artifacts=", first[0].detail)
 
     def test_pipeline_run_column_dry_run_reports_generation_path(self):
         class FakeSourceFetcher:
@@ -698,6 +710,8 @@ class ColumnDigestTests(unittest.TestCase):
         self.assertEqual(results[0].status, "dry-run")
         self.assertIn("generated_by=fallback", results[0].detail)
         self.assertIn("artifacts=", results[0].detail)
+        self.assertIn("preview=", results[0].detail)
+        self.assertIn("report=", results[0].detail)
 
     def test_pipeline_run_column_saves_bad_model_response_for_review(self):
         class FakeSourceFetcher:
@@ -745,14 +759,20 @@ class ColumnDigestTests(unittest.TestCase):
             run_dir = temp_dir + "/runs/2026-05-18"
             raw_exists = os.path.exists(run_dir + "/model_response_raw.txt")
             parsed_exists = os.path.exists(run_dir + "/model_response.json")
+            report_exists = os.path.exists(run_dir + "/publish_report.txt")
             with open(run_dir + "/model_response_raw.txt", encoding="utf-8") as handle:
                 raw_text = handle.read()
+            with open(run_dir + "/publish_report.json", encoding="utf-8") as handle:
+                publish_report = json.load(handle)
 
         self.assertEqual(results[0].status, "dry-run")
         self.assertIn("generated_by=fallback", results[0].detail)
         self.assertTrue(raw_exists)
         self.assertFalse(parsed_exists)
+        self.assertTrue(report_exists)
         self.assertIn('{"title":"bad"', raw_text)
+        self.assertFalse(publish_report["can_create_draft"])
+        self.assertIn("model generation fell back", publish_report["blocking_reasons"][0])
 
 
 if __name__ == "__main__":

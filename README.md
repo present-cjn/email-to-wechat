@@ -36,7 +36,7 @@ PYTHONPATH=src python3 -m email_to_wechat check-config
 PYTHONPATH=src python3 -m email_to_wechat check-wechat
 ```
 
-`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、市场快照、知识卡、模型请求、模型原始返回和本地 HTML 预览保存到 `.runs/column/<issue>/`。
+`--dry-run` 会输出本地渲染结果，不调用微信公众号接口。`run-column` 的 dry-run 摘要会显示 `generated_by=model` 或 `generated_by=fallback`，如果是 fallback，说明模型生成失败或未启用，只能作为待改写草稿。调试信息源和模型输出时建议加 `--save-run`，它会把候选素材、市场快照、知识卡、模型请求、模型原始返回、本地 HTML 预览和发布前报告保存到 `.runs/column/<issue>/`。
 
 真实创建草稿：
 
@@ -56,11 +56,19 @@ PYTHONPATH=src python3 -m email_to_wechat run --limit 20 --max-drafts 5
 PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run --save-run
 ```
 
+本地审核时重点看：
+
+- `.runs/column/<issue>/preview.html`：公众号正文预览。
+- `.runs/column/<issue>/publish_report.txt`：发布前摘要，包含是否 fallback、正文长度、候选来源数量、是否满足创建草稿条件。
+- `.runs/column/<issue>/raw_candidates.json` 和 `selected_candidates.json`：原始候选与最终入模候选。
+
 真实创建草稿：
 
 ```bash
 PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf
 ```
+
+如果真实创建草稿时也加 `--save-run`，成功后会额外写入 `.runs/column/<issue>/publish_result.json`，里面包含公众号草稿 `media_id`。
 
 真实创建草稿时，如果模型生成失败并退回 fallback，默认会拒绝创建公众号草稿。确实要创建 fallback 调试草稿时，必须显式加：
 
