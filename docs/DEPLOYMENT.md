@@ -93,7 +93,40 @@ cat .runs/column/<issue>/publish_result.json
 
 然后到公众号后台草稿箱人工审核、修改、发布。
 
-## 4. Cron 定时
+## 4. 推荐：systemd 用户定时器
+
+如果你希望“输入一个命令后进入自动创建草稿模式”，推荐使用 systemd 用户 timer：
+
+```bash
+bash scripts/install-systemd-user-timer.sh
+```
+
+安装后会启用：
+
+- `email-to-wechat-column.timer`：每周一/三/五 `08:30` 触发。
+- `email-to-wechat-column.service`：执行 `bash scripts/column-create-draft.sh`。
+
+查看自动任务状态：
+
+```bash
+bash scripts/systemd-status.sh
+```
+
+停止自动模式：
+
+```bash
+bash scripts/uninstall-systemd-user-timer.sh
+```
+
+云服务器通常希望用户退出 SSH 后 timer 仍继续运行。安装脚本会检查 linger 状态；如果提示未启用，建议执行：
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+自动任务只创建公众号草稿，不会自动发布文章。如果同一期已经创建过，状态库会让任务跳过，避免重复创建。
+
+## 5. 备选：Cron 定时
 
 建议先只定时 dry-run，把真实创建草稿保留为手动动作。
 
@@ -117,7 +150,7 @@ crontab -e
 
 不建议自动发布公众号文章，最终发布仍应在公众号后台人工确认。
 
-## 5. 状态、日志与备份
+## 6. 状态、日志与备份
 
 生产环境需要长期保留：
 
@@ -135,7 +168,7 @@ cp .state/email_to_wechat.sqlite "backups/email_to_wechat.$(date +%F).sqlite"
 
 如果误删 `.state/email_to_wechat.sqlite`，系统会忘记哪些来源已经用过，可能造成重复选题或重复创建草稿。
 
-## 6. 后续迭代流程
+## 7. 后续迭代流程
 
 推荐所有代码修改都在本地完成并提交 Git，再部署到服务器。
 
@@ -157,7 +190,7 @@ PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run --
 - 失败通知，例如邮件、Telegram 或企业微信。
 - 内容质量报告，持续淘汰低质量来源。
 
-## 7. 常见问题
+## 8. 常见问题
 
 `40164 invalid ip`：服务器公网 IP 没加入微信公众号 IP 白名单。
 
@@ -166,3 +199,5 @@ PYTHONPATH=src python3 -m email_to_wechat run-column --schedule mwf --dry-run --
 `already published`：该 issue 已经在 `.state` 里记录为已创建草稿。确认要重建时使用 `--reprocess`。
 
 草稿箱没有新草稿：先看 `logs/column-create-draft.log` 和 `.runs/column/<issue>/publish_result.json`。
+
+systemd timer 没有按时运行：先跑 `bash scripts/systemd-status.sh`；如果 SSH 退出后不运行，确认是否执行过 `sudo loginctl enable-linger "$USER"`。

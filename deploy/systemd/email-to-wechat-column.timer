@@ -1,0 +1,10 @@
+[Unit]
+Description=Create Email-to-WeChat column draft on Monday, Wednesday, and Friday
+
+[Timer]
+OnCalendar=Mon,Wed,Fri 08:30:00
+Persistent=true
+Unit=email-to-wechat-column.service
+
+[Install]
+WantedBy=timers.target

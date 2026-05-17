@@ -1,0 +1,9 @@
+[Unit]
+Description=Create Email-to-WeChat column draft
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__PROJECT_DIR__
+ExecStart=/usr/bin/env bash scripts/column-create-draft.sh
